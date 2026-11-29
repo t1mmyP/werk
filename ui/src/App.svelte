@@ -13,6 +13,7 @@
     type StatusEntry,
   } from "./lib/api";
   import ChangesView from "./lib/ChangesView.svelte";
+  import { cloneApi, onOpenProject, onProjectCloned } from "./lib/cloneApi";
   import HistoryView from "./lib/HistoryView.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import ProjectSettingsView from "./lib/ProjectSettingsView.svelte";
@@ -50,9 +51,14 @@
     window.addEventListener("focus", onFocus);
     // Accounts edited in the settings window change the header chip.
     const unSettings = onSettingsChanged((what) => what === "accounts" && info && loadProjectMeta());
+    // From the clone window: list a finished clone, open it on request.
+    const unCloned = onProjectCloned((path) => remember(path));
+    const unOpen = onOpenProject((path) => openPath(path));
     return () => {
       window.removeEventListener("focus", onFocus);
       unSettings.then((f) => f());
+      unCloned.then((f) => f());
+      unOpen.then((f) => f());
     };
   });
 
@@ -112,7 +118,7 @@
   }
 
   async function pickFolder(init = false) {
-    const path = await open({ directory: true, title: init ? "Create repository in…" : "Open repository" });
+    const path = await open({ directory: true, title: init ? "Create repository in…" : "Open project" });
     if (typeof path === "string") await openPath(path, init);
   }
 
@@ -162,21 +168,21 @@
     {env}
     {error}
     onOpen={(p) => openPath(p)}
-    onPick={pickFolder}
-    onAccounts={() => openSettings("accounts")}
+    onPick={() => pickFolder()}
     onRemove={forget}
     onSettings={() => openSettings()}
     onNewProject={() => (showNewProject = true)}
+    onClone={() => cloneApi.openWindow().catch((e) => showError(errorText(e)))}
   />
 {:else}
   <div class="shell">
     <header>
       <button class="ghost" onclick={closeRepo} title="Close repository">←</button>
       <div class="tabs">
+        <button class:active={tab === "history"} onclick={() => (tab = "history")}>History</button>
         <button class:active={tab === "changes"} onclick={() => (tab = "changes")}>
           Changes{#if changeCount}<span class="count">{changeCount}</span>{/if}
         </button>
-        <button class:active={tab === "history"} onclick={() => (tab = "history")}>History</button>
         <button class:active={tab === "settings"} onclick={() => (tab = "settings")}>Project settings</button>
       </div>
       <span class="spacer"></span>

@@ -59,3 +59,26 @@ fn stage_commit_and_read_history() {
     assert_eq!(repo.info().unwrap().head_branch.as_deref(), Some("feature"));
     assert_eq!(repo.branches().unwrap().len(), 2);
 }
+
+#[test]
+fn clone_reports_progress_and_failures() {
+    let (src, repo) = setup();
+    std::fs::write(src.path().join("a.txt"), "a\n").unwrap();
+    repo.stage(&["a.txt".into()]).unwrap();
+    repo.commit("Initial", false).unwrap();
+
+    let parent = tempfile::tempdir().unwrap();
+    let dest = parent.path().join("copy");
+    let url = format!("file://{}", src.path().display().to_string().replace('\\', "/"));
+    let mut lines = Vec::new();
+    werk_git::GitCli::new(parent.path())
+        .run_with_progress(&["clone", "--progress", "--", &url, dest.to_str().unwrap()], |l| lines.push(l.to_string()))
+        .unwrap();
+    assert!(dest.join("a.txt").exists());
+    assert!(lines.iter().any(|l| l.starts_with("Cloning into")), "{lines:?}");
+
+    let err = werk_git::GitCli::new(parent.path())
+        .run_with_progress(&["clone", "--", "file:///does/not/exist", "x"], |_| {})
+        .unwrap_err();
+    assert!(err.to_string().contains("does not exist") || err.to_string().contains("fatal"), "{err}");
+}

@@ -246,6 +246,144 @@ pub fn namespaces(account: &Account) -> Result<Vec<Namespace>> {
     Ok(out)
 }
 
+/// A repository the account can access, as listed for cloning.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteRepo {
+    /// `owner/name` (GitLab: full path with subgroups).
+    pub full_name: String,
+    pub name: String,
+    pub description: String,
+    pub private: bool,
+    pub web_url: String,
+    pub https_url: String,
+    pub ssh_url: String,
+    /// The URL werk. clones with for this account (HTTPS with a token, SSH with only a key).
+    pub clone_url: String,
+    /// ISO 8601 timestamp of the last change, as the provider reports it.
+    pub updated_at: String,
+}
+
+/// Picks HTTPS (werk's credential helper) when the account has a token or no
+/// SSH key, otherwise SSH.
+pub fn preferred_url<'a>(account: &Account, https: &'a str, ssh: &'a str) -> &'a str {
+    let use_https = account.has_token || account.ssh_key_path.as_deref().map_or(true, |k| k.trim().is_empty());
+    if (use_https && !https.is_empty()) || ssh.is_empty() {
+        https
+    } else {
+        ssh
+    }
+}
+
+/// Repositories the account owns, collaborates on or can see through its
+/// organisations/groups, most recently updated first (at most ~1000).
+pub fn list_repos(account: &Account) -> Result<Vec<RemoteRepo>> {
+    const MAX_PAGES: usize = 10;
+    let api = Api::for_account(account)?;
+    let mut out = Vec::new();
+    let mut push = |full_name: String, name: String, description: String, private: bool, web: String, https: String, ssh: String, updated: String| {
+        let clone_url = preferred_url(account, &https, &ssh).to_string();
+        out.push(RemoteRepo {
+            full_name,
+            name,
+            description,
+            private,
+            web_url: web,
+            https_url: https,
+            ssh_url: ssh,
+            clone_url,
+            updated_at: updated,
+        });
+    };
+    let flag = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_bool()).unwrap_or(false);
+    match account.provider {
+        Provider::GitHub | Provider::Gitea => {
+            let per_page = if account.provider == Provider::GitHub { 100 } else { 50 };
+            for page in 1..=MAX_PAGES {
+                let path = if account.provider == Provider::GitHub {
+                    format!("/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member&page={page}")
+                } else {
+                    format!("/user/repos?limit=50&page={page}")
+                };
+                let Value::Array(items) = api.get(&path)? else { break };
+                let n = items.len();
+                for r in items {
+                    push(
+                        s(&r, "full_name"),
+                        s(&r, "name"),
+                        s(&r, "description"),
+                        flag(&r, "private"),
+                        s(&r, "html_url"),
+                        s(&r, "clone_url"),
+                        s(&r, "ssh_url"),
+                        s(&r, "updated_at"),
+                    );
+                }
+                if n < per_page {
+                    break;
+                }
+            }
+        }
+        Provider::GitLab => {
+            for page in 1..=MAX_PAGES {
+                let path = format!("/projects?membership=true&simple=true&per_page=100&order_by=last_activity_at&page={page}");
+                let Value::Array(items) = api.get(&path)? else { break };
+                let n = items.len();
+                for r in items {
+                    push(
+                        s(&r, "path_with_namespace"),
+                        s(&r, "name"),
+                        s(&r, "description"),
+                        s(&r, "visibility") != "public",
+                        s(&r, "web_url"),
+                        s(&r, "http_url_to_repo"),
+                        s(&r, "ssh_url_to_repo"),
+                        s(&r, "last_activity_at"),
+                    );
+                }
+                if n < 100 {
+                    break;
+                }
+            }
+        }
+        Provider::Bitbucket => {
+            let mut path = "/repositories?role=member&pagelen=100&sort=-updated_on".to_string();
+            for _ in 0..MAX_PAGES {
+                let v = api.get(&path)?;
+                for r in v.get("values").and_then(|x| x.as_array()).into_iter().flatten() {
+                    let links = r.get("links").cloned().unwrap_or(Value::Null);
+                    let clone = |kind: &str| {
+                        links
+                            .get("clone")
+                            .and_then(|c| c.as_array())
+                            .and_then(|a| a.iter().find(|l| s(l, "name") == kind))
+                            .map(|l| s(l, "href"))
+                            .unwrap_or_default()
+                    };
+                    push(
+                        s(r, "full_name"),
+                        s(r, "name"),
+                        s(r, "description"),
+                        flag(r, "is_private"),
+                        links.get("html").map(|h| s(h, "href")).unwrap_or_default(),
+                        strip_userinfo(&clone("https")),
+                        clone("ssh"),
+                        s(r, "updated_on"),
+                    );
+                }
+                // `next` is an absolute URL on the same API.
+                match v.get("next").and_then(|n| n.as_str()).and_then(|n| n.strip_prefix(&api.base)) {
+                    Some(next) => path = next.to_string(),
+                    None => break,
+                }
+            }
+        }
+        Provider::Generic => unreachable!("rejected in Api::for_account"),
+    }
+    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(out)
+}
+
 /// Creates an empty repository (no README, so the first push of the local project fits).
 pub fn create_repo(account: &Account, req: &NewRepo) -> Result<HostedRepo> {
     let name = req.name.trim();

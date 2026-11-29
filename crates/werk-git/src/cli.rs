@@ -97,6 +97,64 @@ impl GitCli {
         }
     }
 
+    /// Runs `git <args>` and calls `on_progress` with every progress line git
+    /// writes to stderr (lines end in `\r` or `\n`). Returns stdout.
+    pub fn run_with_progress(&self, args: &[&str], mut on_progress: impl FnMut(&str)) -> Result<String> {
+        use std::io::Read;
+        let mut cmd = self.command();
+        cmd.args(args);
+        let mut child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::GitNotFound,
+            _ => Error::Io(e),
+        })?;
+        // Drain stdout on its own thread so a full pipe never blocks git.
+        let mut stdout = child.stdout.take().expect("piped");
+        let out_thread = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            buf
+        });
+        let mut stderr = child.stderr.take().expect("piped");
+        let mut all = Vec::new();
+        let mut line = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stderr.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            for &b in &chunk[..n] {
+                if b == b'\r' || b == b'\n' {
+                    if !line.is_empty() {
+                        on_progress(String::from_utf8_lossy(&line).trim());
+                        all.extend_from_slice(&line);
+                        all.push(b'\n');
+                        line.clear();
+                    }
+                } else {
+                    line.push(b);
+                }
+            }
+        }
+        if !line.is_empty() {
+            on_progress(String::from_utf8_lossy(&line).trim());
+            all.extend_from_slice(&line);
+        }
+        let status = child.wait()?;
+        let stdout = out_thread.join().unwrap_or_default();
+        if status.success() {
+            Ok(String::from_utf8_lossy(&stdout).into_owned())
+        } else {
+            // Progress lines repeat a lot; keep the messages that explain the failure.
+            let text = String::from_utf8_lossy(&all);
+            let stderr: Vec<&str> = text
+                .lines()
+                .filter(|l| !l.contains('%') || l.starts_with("fatal") || l.starts_with("error"))
+                .collect();
+            Err(Error::Command { command: args.join(" "), stderr: stderr.join("\n").trim().to_string() })
+        }
+    }
+
     /// Runs a command that takes pathspecs, passing them NUL-separated on stdin
     /// so we never hit the command-line length limit on Windows.
     fn run_with_paths(&self, args: &[&str], paths: &[String]) -> Result<String> {

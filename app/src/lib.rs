@@ -3,6 +3,7 @@
 //! Every command runs on a blocking worker thread so that slow git operations
 //! (large status scans, network fetches) never freeze the window.
 
+mod clone;
 mod new_project;
 mod project;
 mod settings;
@@ -501,6 +502,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             app.manage(AppState {
@@ -562,6 +564,12 @@ pub fn run() {
             new_project::check_project_target,
             new_project::project_slug,
             new_project::create_project,
+            clone::open_clone_window,
+            clone::account_repos,
+            clone::clone_folder_name,
+            clone::check_clone_target,
+            clone::clone_repo,
+            clone::finish_clone,
         ])
         .run(tauri::generate_context!())
         .expect("error while running werk.");
