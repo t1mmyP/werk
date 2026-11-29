@@ -36,9 +36,30 @@
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
+  /**
+   * One spelling per folder: the backend reports a path as `D:\x` (new project)
+   * or `D:/x/` (libgit2 workdir), so normalise separators and trailing slashes.
+   */
+  function normPath(p: string): string {
+    const win = /^[A-Za-z]:[\\/]|^\\\\/.test(p);
+    let s = win ? p.replace(/\//g, "\\") : p;
+    s = s.replace(/[\\/]+$/, "");
+    if (/^[A-Za-z]:$/.test(s)) s += "\\";
+    return s || p;
+  }
+  /** Windows paths are case-insensitive. */
+  function pathKey(p: string): string {
+    const s = normPath(p);
+    return /^[A-Za-z]:\\|^\\\\/.test(s) ? s.toLowerCase() : s;
+  }
+  function dedupe(paths: string[]): string[] {
+    const seen = new Set<string>();
+    return paths.map(normPath).filter((p) => !seen.has(pathKey(p)) && !!seen.add(pathKey(p)));
+  }
+
   // "strata.recentRepos" is the key from before the rename to werk.
   let recent = $state<string[]>(
-    JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem("strata.recentRepos") ?? "[]"),
+    dedupe(JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem("strata.recentRepos") ?? "[]")),
   );
 
   const current = $derived(branches.find((b) => b.isHead));
@@ -61,12 +82,12 @@
   }
 
   function remember(path: string) {
-    recent = [path, ...recent.filter((p) => p !== path)].slice(0, 30);
+    recent = dedupe([path, ...recent]).slice(0, 30);
     localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
   }
 
   function forget(path: string) {
-    recent = recent.filter((p) => p !== path);
+    recent = recent.filter((p) => pathKey(p) !== pathKey(path));
     localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
   }
 
