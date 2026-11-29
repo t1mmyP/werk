@@ -1,0 +1,122 @@
+<script lang="ts">
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount } from "svelte";
+  import AccountsView from "../lib/AccountsView.svelte";
+  import { announceSettingsChanged, type SettingsSection } from "../lib/settingsApi";
+  import GeneralPane from "./GeneralPane.svelte";
+  import ProgramsPane from "./ProgramsPane.svelte";
+  import TemplatesPane from "./TemplatesPane.svelte";
+
+  const SECTIONS: { id: SettingsSection; label: string; icon: string; desc: string }[] = [
+    { id: "general", label: "General", icon: "⚙", desc: "Locations and defaults" },
+    { id: "accounts", label: "Git accounts", icon: "◉", desc: "GitHub, GitLab, …" },
+    { id: "programs", label: "Programs", icon: "▣", desc: "Engines and git setup" },
+    { id: "templates", label: "Templates", icon: "❒", desc: "Starting points for projects" },
+  ];
+
+  function fromHash(): SettingsSection {
+    const h = location.hash.slice(1) as SettingsSection;
+    return SECTIONS.some((s) => s.id === h) ? h : "general";
+  }
+
+  let section = $state<SettingsSection>(fromHash());
+
+  onMount(() => {
+    // The main window asks an open settings window to switch sections.
+    const un = listen<string>("werk://settings-section", (e) => {
+      const s = e.payload as SettingsSection;
+      if (SECTIONS.some((x) => x.id === s)) section = s;
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  });
+
+  $effect(() => {
+    history.replaceState(null, "", `#${section}`);
+  });
+</script>
+
+<div class="window">
+  <nav>
+    <div class="title">Settings</div>
+    {#each SECTIONS as s (s.id)}
+      <button class="nav-item" class:active={section === s.id} onclick={() => (section = s.id)}>
+        <span class="icon">{s.icon}</span>
+        <span class="nav-text">
+          <span class="nav-label">{s.label}</span>
+          <span class="dim small">{s.desc}</span>
+        </span>
+      </button>
+    {/each}
+  </nav>
+  <main>
+    {#if section === "general"}
+      <GeneralPane />
+    {:else if section === "accounts"}
+      <AccountsView onChanged={() => announceSettingsChanged("accounts")} />
+    {:else if section === "programs"}
+      <ProgramsPane />
+    {:else}
+      <TemplatesPane />
+    {/if}
+  </main>
+</div>
+
+<style>
+  .window {
+    height: 100%;
+    display: flex;
+  }
+  nav {
+    width: 210px;
+    flex: none;
+    background: var(--bg-2);
+    border-right: 1px solid var(--border);
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .title {
+    font-size: 15px;
+    font-weight: 700;
+    padding: 6px 10px 14px;
+  }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-align: left;
+    background: transparent;
+    border-color: transparent;
+    padding: 8px 10px;
+  }
+  .nav-item:hover {
+    background: var(--accent-soft);
+  }
+  .nav-item.active {
+    background: var(--selection);
+  }
+  .icon {
+    width: 18px;
+    text-align: center;
+    color: var(--text-dim);
+  }
+  .nav-item.active .icon {
+    color: var(--accent);
+  }
+  .nav-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .nav-label {
+    font-weight: 600;
+  }
+  main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+</style>

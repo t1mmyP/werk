@@ -1,0 +1,126 @@
+<script lang="ts">
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { onMount } from "svelte";
+  import { api, errorText, type Account, type AppSettings, type Environment } from "../lib/api";
+  import { announceSettingsChanged, onSettingsChanged, settingsApi, type Defaults } from "../lib/settingsApi";
+
+  let defaults = $state<Defaults | null>(null);
+  let accounts = $state<Account[]>([]);
+  let app = $state<AppSettings>({ githubClientId: null });
+  let env = $state<Environment | null>(null);
+  let message = $state<{ ok: boolean; text: string } | null>(null);
+  let busy = $state(false);
+
+  onMount(() => {
+    load();
+    api.environment().then((e) => (env = e));
+    const un = onSettingsChanged((w) => w === "accounts" && api.listAccounts().then((a) => (accounts = a)));
+    return () => {
+      un.then((f) => f());
+    };
+  });
+
+  async function load() {
+    try {
+      const [d, a, s] = await Promise.all([settingsApi.defaults(), api.listAccounts(), api.appSettings()]);
+      defaults = d;
+      accounts = a;
+      app = s.settings;
+    } catch (e) {
+      message = { ok: false, text: errorText(e) };
+    }
+  }
+
+  async function browse() {
+    const path = await open({ directory: true, title: "Folder for new projects" });
+    if (typeof path === "string" && defaults) defaults.projectsDir = path;
+  }
+
+  async function save() {
+    if (!defaults) return;
+    busy = true;
+    message = null;
+    try {
+      await settingsApi.saveDefaults($state.snapshot(defaults));
+      await api.saveAppSettings({ githubClientId: app.githubClientId?.trim() || null });
+      await announceSettingsChanged("general");
+      message = { ok: true, text: "Saved" };
+      await load();
+    } catch (e) {
+      message = { ok: false, text: errorText(e) };
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="pane-body">
+  <div class="inner">
+    <h2>General</h2>
+    <p class="lead dim">Defaults for new projects. Each project can still be set up differently in the New project dialog.</p>
+
+    {#if defaults}
+      <div class="section">
+        <h3>New projects</h3>
+        <p class="hint dim">Werk preselects these values. It also remembers your last choices.</p>
+        <label class="field">Projects folder
+          <div class="row">
+            <input class="grow" bind:value={defaults.projectsDir} placeholder="e.g. D:\Projects" />
+            <button onclick={browse}>Browse…</button>
+          </div>
+        </label>
+        <div class="cols">
+          <label class="field">Default branch
+            <input bind:value={defaults.defaultBranch} placeholder="main" />
+          </label>
+          <label class="field">Hosting account
+            <select bind:value={defaults.defaultAccountId}>
+              <option value={null}>Local only (no hosting)</option>
+              {#each accounts as a (a.id)}
+                <option value={a.id}>{a.label} — {a.username} @ {a.host}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+        <label class="check">
+          <input type="checkbox" bind:checked={defaults.privateRepos} /> Create hosted repositories as private
+        </label>
+      </div>
+
+      <div class="section">
+        <h3>GitHub sign-in</h3>
+        <p class="hint dim">
+          "Sign in with browser" needs the Client ID of a GitHub OAuth App with Device Flow enabled. Leave it empty
+          to use the one built into Werk (if any).
+        </p>
+        <label class="field">OAuth Client ID
+          <input bind:value={app.githubClientId} placeholder="Ov23li…" />
+        </label>
+      </div>
+
+      <div class="actions">
+        <span class="grow"></span>
+        <button class="primary" disabled={busy} onclick={save}>Save</button>
+      </div>
+    {/if}
+    {#if message}<div class="msg" class:ok={message.ok}>{message.text}</div>{/if}
+
+    <div class="section env">
+      <h3>Environment</h3>
+      {#if env}
+        <div class="dim">{env.gitVersion ?? "git not found on PATH. Install git to commit and sync."}</div>
+        <div class="dim">{env.lfsVersion ?? "Git LFS not installed. It is required for Unity/Unreal binary assets."}</div>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .env {
+    margin-top: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+  }
+</style>

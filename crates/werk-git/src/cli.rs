@@ -1,0 +1,221 @@
+//! Thin wrapper around the `git` executable for all mutating and network
+//! operations. Using the real CLI means hooks, credential helpers (e.g. Git
+//! Credential Manager), `.gitattributes` filters and Git LFS all just work.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::error::{Error, Result};
+
+#[derive(Debug, Clone)]
+pub struct GitCli {
+    workdir: PathBuf,
+    auth: GitAuth,
+}
+
+/// Extra configuration injected into every git invocation, e.g. to pin a
+/// specific account's credentials or SSH key for one repository.
+#[derive(Debug, Clone, Default)]
+pub struct GitAuth {
+    /// Passed as `-c key=value` (in order; an empty value resets multi-valued keys).
+    pub config: Vec<(String, String)>,
+    pub env: Vec<(String, String)>,
+}
+
+/// Output of `git --version`, or an error if git is not installed.
+pub fn git_version() -> Result<String> {
+    GitCli::new(".").run(&["--version"]).map(|s| s.trim().to_string())
+}
+
+impl GitCli {
+    pub fn new(workdir: impl AsRef<Path>) -> Self {
+        Self { workdir: workdir.as_ref().to_path_buf(), auth: GitAuth::default() }
+    }
+
+    pub fn with_auth(mut self, auth: GitAuth) -> Self {
+        self.auth = auth;
+        self
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(&self.workdir)
+            // Treat paths literally (no globbing) – file names in game projects get creative.
+            .arg("--literal-pathspecs")
+            .arg("-c")
+            .arg("core.quotepath=off")
+            // Never block on a terminal prompt; GUI credential helpers still work.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_MERGE_AUTOEDIT", "no")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (k, v) in &self.auth.config {
+            cmd.arg("-c").arg(format!("{k}={v}"));
+        }
+        cmd.envs(self.auth.env.iter().map(|(k, v)| (k, v)));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd
+    }
+
+    /// Runs `git <args>` and returns stdout.
+    pub fn run(&self, args: &[&str]) -> Result<String> {
+        self.run_with_input(args, None)
+    }
+
+    /// Runs `git <args>`, writing `input` to stdin, and returns stdout.
+    pub fn run_with_input(&self, args: &[&str], input: Option<&[u8]>) -> Result<String> {
+        let mut cmd = self.command();
+        cmd.args(args);
+        if input.is_some() {
+            cmd.stdin(Stdio::piped());
+        }
+        let mut child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::GitNotFound,
+            _ => Error::Io(e),
+        })?;
+        if let Some(data) = input {
+            // Dropping stdin afterwards closes the pipe so git sees EOF.
+            child.stdin.take().expect("piped").write_all(data)?;
+        }
+        let out = child.wait_with_output()?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            let mut stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if stderr.is_empty() {
+                stderr = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            }
+            Err(Error::Command { command: args.join(" "), stderr })
+        }
+    }
+
+    /// Runs a command that takes pathspecs, passing them NUL-separated on stdin
+    /// so we never hit the command-line length limit on Windows.
+    fn run_with_paths(&self, args: &[&str], paths: &[String]) -> Result<String> {
+        let mut input = Vec::new();
+        for p in paths {
+            input.extend_from_slice(p.as_bytes());
+            input.push(0);
+        }
+        let mut all = args.to_vec();
+        all.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        self.run_with_input(&all, Some(&input))
+    }
+
+    pub fn stage(&self, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        self.run_with_paths(&["add", "--all"], paths).map(drop)
+    }
+
+    pub fn stage_all(&self) -> Result<()> {
+        self.run(&["add", "--all"]).map(drop)
+    }
+
+    /// Removes paths from the index. `unborn` must be true when HEAD has no commit yet.
+    pub fn unstage(&self, paths: &[String], unborn: bool) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        if unborn {
+            self.run_with_paths(&["rm", "--cached", "-r", "-q", "--ignore-unmatch"], paths)
+        } else {
+            self.run_with_paths(&["restore", "--staged"], paths)
+        }
+        .map(drop)
+    }
+
+    /// Reverts tracked files in the working tree to their index version.
+    pub fn restore_worktree(&self, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        self.run_with_paths(&["restore", "--worktree"], paths).map(drop)
+    }
+
+    /// Deletes untracked files.
+    pub fn clean(&self, paths: &[String]) -> Result<()> {
+        // `git clean` has no --pathspec-from-file, so batch the arguments.
+        for chunk in paths.chunks(100) {
+            let mut args = vec!["clean", "-f", "-q", "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            self.run(&args)?;
+        }
+        Ok(())
+    }
+
+    pub fn commit(&self, message: &str, amend: bool) -> Result<String> {
+        let mut args = vec!["commit", "--file=-", "--cleanup=strip"];
+        if amend {
+            args.push("--amend");
+        }
+        self.run_with_input(&args, Some(message.as_bytes()))
+    }
+
+    pub fn checkout(&self, branch: &str) -> Result<()> {
+        self.run(&["switch", branch]).map(drop)
+    }
+
+    /// Creates a local branch tracking `remote_branch` (e.g. `origin/feature`) and switches to it.
+    pub fn checkout_remote(&self, remote_branch: &str) -> Result<()> {
+        self.run(&["switch", "--track", remote_branch]).map(drop)
+    }
+
+    pub fn create_branch(&self, name: &str, start: Option<&str>, checkout: bool) -> Result<()> {
+        let mut args = if checkout { vec!["switch", "-c", name] } else { vec!["branch", name] };
+        if let Some(s) = start {
+            args.push(s);
+        }
+        self.run(&args).map(drop)
+    }
+
+    pub fn delete_branch(&self, name: &str, force: bool) -> Result<()> {
+        self.run(&["branch", if force { "-D" } else { "-d" }, name]).map(drop)
+    }
+
+    pub fn fetch(&self) -> Result<String> {
+        self.run(&["fetch", "--all", "--prune"])
+    }
+
+    pub fn pull(&self) -> Result<String> {
+        self.run(&["pull", "--no-edit"])
+    }
+
+    /// Pushes the current branch. Without an upstream, sets one on `remote`.
+    pub fn push(&self, set_upstream: Option<(&str, &str)>) -> Result<String> {
+        match set_upstream {
+            Some((remote, branch)) => self.run(&["push", "--set-upstream", remote, branch]),
+            None => self.run(&["push"]),
+        }
+    }
+
+    /// Reads the effective value of a config key (local, global or system).
+    pub fn config_get(&self, key: &str) -> Option<String> {
+        self.run(&["config", "--get", key]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    /// Writes (or with `None` removes) a value in the repository-local config.
+    pub fn config_set_local(&self, key: &str, value: Option<&str>) -> Result<()> {
+        match value {
+            Some(v) => self.run(&["config", "--local", key, v]).map(drop),
+            // Exit code 5 = key did not exist, which is fine.
+            None => match self.run(&["config", "--local", "--unset", key]) {
+                Ok(_) | Err(Error::Command { .. }) => Ok(()),
+                Err(e) => Err(e),
+            },
+        }
+    }
+
+    pub fn lfs_version(&self) -> Option<String> {
+        self.run(&["lfs", "version"]).ok().map(|s| s.trim().to_string())
+    }
+}

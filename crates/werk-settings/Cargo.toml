@@ -1,0 +1,16 @@
+[package]
+name = "werk-settings"
+description = "Per-user Werk settings: program installations, git defaults per program, project templates and scaffolding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+werk-project.workspace = true
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

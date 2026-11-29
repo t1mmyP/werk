@@ -1,0 +1,140 @@
+:root {
+  /* Near-black base; white is the accent. */
+  --bg: #08080a;
+  --bg-2: #0f0f12;
+  --bg-3: #18181c;
+  --border: #222227;
+  --border-hover: #4a4a52;
+  --text: #e4e4e7;
+  --text-dim: #7c7c85;
+  --accent: #ffffff;
+  --accent-fg: #08080a;
+  --accent-soft: rgba(255, 255, 255, 0.06);
+  --selection: rgba(255, 255, 255, 0.12);
+  --added: #4fbf6a;
+  --deleted: #e5605a;
+  --modified: #e3b341;
+  --renamed: #b386f0;
+  --added-bg: rgba(79, 191, 106, 0.13);
+  --deleted-bg: rgba(229, 96, 90, 0.13);
+  --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--border-hover);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled) {
+  background: #d9d9de;
+  border-color: #d9d9de;
+}
+button.ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+input,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  border-color: var(--border-hover);
+}
+
+::selection {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.dim {
+  color: var(--text-dim);
+}
+.mono {
+  font-family: var(--mono);
+}
+
+.kind {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  font-weight: 700;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.kind-added,
+.kind-untracked {
+  color: var(--added);
+}
+.kind-deleted,
+.kind-conflicted {
+  color: var(--deleted);
+}
+.kind-modified,
+.kind-typechange {
+  color: var(--modified);
+}
+.kind-renamed {
+  color: var(--renamed);
+}
+
+.pane-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  padding: 8px 10px 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #26262b;
+  border-radius: 5px;
+}

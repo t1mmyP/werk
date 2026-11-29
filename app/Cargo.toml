@@ -1,0 +1,25 @@
+[package]
+name = "werk"
+description = "Version management for interactive projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "werk_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+werk-git.workspace = true
+werk-accounts.workspace = true
+werk-project.workspace = true
+werk-settings.workspace = true
+base64 = "0.22"
+tauri-plugin-opener = "2"

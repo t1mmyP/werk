@@ -1,0 +1,523 @@
+//! Tauri shell: exposes the `werk-git` core to the web UI as commands.
+//!
+//! Every command runs on a blocking worker thread so that slow git operations
+//! (large status scans, network fetches) never freeze the window.
+
+mod new_project;
+mod project;
+mod settings;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::Serialize;
+use werk_accounts::oauth::{self, DeviceCode, PollResult};
+use werk_accounts::{Account, AppSettings, ProjectSettings, Provider, Store, VerifiedIdentity};
+use werk_git::{BranchInfo, CommitDetails, FileDiff, GraphRow, Repo, RepoInfo, StatusEntry};
+use tauri::{Manager, State};
+
+struct AppState {
+    repo_path: Mutex<Option<PathBuf>>,
+    store: Store,
+    /// Programs, templates and defaults (werk-settings).
+    settings: werk_settings::SettingsStore,
+}
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn current_repo(state: &AppState) -> CmdResult<PathBuf> {
+    state.repo_path.lock().unwrap().clone().ok_or_else(|| "no repository open".to_string())
+}
+
+/// Opens `path` with the project's account (credentials, SSH key) applied.
+fn open_with_auth(store: &Store, path: &Path) -> CmdResult<Repo> {
+    let repo = Repo::open(path).map_err(err)?;
+    let settings = store.project(repo.workdir()).map_err(err)?;
+    let Some(id) = settings.account_id else { return Ok(repo) };
+    // A deleted/missing account falls back to system defaults rather than failing.
+    let Ok(account) = store.account(&id) else { return Ok(repo) };
+    let exe = std::env::current_exe().map_err(err)?;
+    Ok(repo.with_auth(werk_accounts::git_auth(&account, &exe)))
+}
+
+/// Opens the current repository on a worker thread and runs `f` with it.
+async fn with_repo<T, F>(state: State<'_, AppState>, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Repo) -> werk_git::Result<T> + Send + 'static,
+{
+    let path = current_repo(&state)?;
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = open_with_auth(&store, &path)?;
+        f(&repo).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Runs a blocking closure on a worker thread.
+async fn blocking<T, F>(f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> CmdResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Environment {
+    git_version: Option<String>,
+    lfs_version: Option<String>,
+}
+
+#[tauri::command]
+async fn environment() -> Environment {
+    tauri::async_runtime::spawn_blocking(|| Environment {
+        git_version: werk_git::git_version().ok(),
+        lfs_version: werk_git::GitCli::new(".").lfs_version(),
+    })
+    .await
+    .unwrap_or(Environment { git_version: None, lfs_version: None })
+}
+
+#[tauri::command]
+async fn open_repo(state: State<'_, AppState>, path: String) -> CmdResult<RepoInfo> {
+    let info = tauri::async_runtime::spawn_blocking(move || Repo::open(&path)?.info())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    *state.repo_path.lock().unwrap() = Some(PathBuf::from(&info.path));
+    Ok(info)
+}
+
+#[tauri::command]
+async fn init_repo(state: State<'_, AppState>, path: String) -> CmdResult<RepoInfo> {
+    let info = tauri::async_runtime::spawn_blocking(move || Repo::init(&path)?.info())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    *state.repo_path.lock().unwrap() = Some(PathBuf::from(&info.path));
+    Ok(info)
+}
+
+#[tauri::command]
+async fn repo_info(state: State<'_, AppState>) -> CmdResult<RepoInfo> {
+    with_repo(state, |r| r.info()).await
+}
+
+#[tauri::command]
+async fn status(state: State<'_, AppState>) -> CmdResult<Vec<StatusEntry>> {
+    with_repo(state, |r| r.status()).await
+}
+
+#[tauri::command]
+async fn branches(state: State<'_, AppState>) -> CmdResult<Vec<BranchInfo>> {
+    with_repo(state, |r| r.branches()).await
+}
+
+#[tauri::command]
+async fn log(state: State<'_, AppState>, limit: Option<usize>) -> CmdResult<Vec<GraphRow>> {
+    with_repo(state, move |r| r.log(limit.unwrap_or(2000))).await
+}
+
+#[tauri::command]
+async fn commit_details(state: State<'_, AppState>, id: String) -> CmdResult<CommitDetails> {
+    with_repo(state, move |r| r.commit_details(&id)).await
+}
+
+#[tauri::command]
+async fn commit_file_diff(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CmdResult<Option<FileDiff>> {
+    with_repo(state, move |r| r.commit_file_diff(&id, &path)).await
+}
+
+#[tauri::command]
+async fn working_file_diff(
+    state: State<'_, AppState>,
+    path: String,
+    staged: bool,
+) -> CmdResult<Option<FileDiff>> {
+    with_repo(state, move |r| r.working_file_diff(&path, staged)).await
+}
+
+#[tauri::command]
+async fn stage(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<()> {
+    with_repo(state, move |r| r.stage(&paths)).await
+}
+
+#[tauri::command]
+async fn unstage(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<()> {
+    with_repo(state, move |r| r.unstage(&paths)).await
+}
+
+#[tauri::command]
+async fn discard(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<()> {
+    with_repo(state, move |r| r.discard(&paths)).await
+}
+
+#[tauri::command]
+async fn commit(state: State<'_, AppState>, message: String, amend: bool) -> CmdResult<()> {
+    with_repo(state, move |r| r.commit(&message, amend)).await
+}
+
+#[tauri::command]
+async fn checkout(state: State<'_, AppState>, branch: String, remote: bool) -> CmdResult<()> {
+    with_repo(state, move |r| {
+        if remote {
+            r.cli().checkout_remote(&branch)
+        } else {
+            r.cli().checkout(&branch)
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn create_branch(
+    state: State<'_, AppState>,
+    name: String,
+    start: Option<String>,
+    checkout: bool,
+) -> CmdResult<()> {
+    with_repo(state, move |r| r.cli().create_branch(&name, start.as_deref(), checkout)).await
+}
+
+#[tauri::command]
+async fn delete_branch(state: State<'_, AppState>, name: String, force: bool) -> CmdResult<()> {
+    with_repo(state, move |r| r.cli().delete_branch(&name, force)).await
+}
+
+#[tauri::command]
+async fn fetch(state: State<'_, AppState>) -> CmdResult<String> {
+    with_repo(state, |r| r.cli().fetch()).await
+}
+
+#[tauri::command]
+async fn pull(state: State<'_, AppState>) -> CmdResult<String> {
+    with_repo(state, |r| r.cli().pull()).await
+}
+
+#[tauri::command]
+async fn push(state: State<'_, AppState>) -> CmdResult<String> {
+    with_repo(state, |r| r.push()).await
+}
+
+// ---- accounts ------------------------------------------------------------
+
+#[tauri::command]
+async fn list_accounts(state: State<'_, AppState>) -> CmdResult<Vec<Account>> {
+    let store = state.store.clone();
+    blocking(move || store.accounts().map_err(err)).await
+}
+
+/// `token`: omitted = keep the stored token, "" = remove it, otherwise replace it.
+#[tauri::command]
+async fn save_account(
+    state: State<'_, AppState>,
+    account: Account,
+    token: Option<String>,
+) -> CmdResult<Account> {
+    let store = state.store.clone();
+    blocking(move || store.save_account(account, token.as_deref()).map_err(err)).await
+}
+
+#[tauri::command]
+async fn delete_account(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let store = state.store.clone();
+    blocking(move || store.delete_account(&id).map_err(err)).await
+}
+
+/// Checks a token with the provider's API. Without `token`, uses the token
+/// stored for `account_id`.
+#[tauri::command]
+async fn verify_account(
+    provider: Provider,
+    host: String,
+    username: String,
+    token: Option<String>,
+    account_id: Option<String>,
+) -> CmdResult<VerifiedIdentity> {
+    blocking(move || {
+        let token = match token.filter(|t| !t.trim().is_empty()) {
+            Some(t) => t,
+            None => account_id
+                .as_deref()
+                .map(werk_accounts::secrets::get_token)
+                .transpose()
+                .map_err(err)?
+                .flatten()
+                .ok_or("no token entered")?,
+        };
+        werk_accounts::verify_token(provider, &host, &username, &token).map_err(err)
+    })
+    .await
+}
+
+/// Verifies a pasted token with the provider and creates/updates the account
+/// in one step (username and commit identity are filled in automatically).
+#[tauri::command]
+async fn connect_with_token(
+    state: State<'_, AppState>,
+    provider: Provider,
+    host: String,
+    username: String,
+    token: String,
+    account_id: Option<String>,
+) -> CmdResult<Account> {
+    let store = state.store.clone();
+    blocking(move || {
+        let identity = werk_accounts::verify_token(provider, &host, &username, &token).map_err(err)?;
+        store
+            .upsert_from_token(provider, &host, &token, &identity, account_id.as_deref())
+            .map_err(err)
+    })
+    .await
+}
+
+// ---- browser sign-in (GitHub device flow) ---------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppSettingsView {
+    settings: AppSettings,
+    /// True if a GitHub Client ID is available (stored or built in).
+    github_login_available: bool,
+}
+
+#[tauri::command]
+async fn app_settings(state: State<'_, AppState>) -> CmdResult<AppSettingsView> {
+    let store = state.store.clone();
+    blocking(move || {
+        let settings = store.app_settings().map_err(err)?;
+        let github_login_available = settings.effective_github_client_id().is_some();
+        Ok(AppSettingsView { settings, github_login_available })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_app_settings(state: State<'_, AppState>, settings: AppSettings) -> CmdResult<()> {
+    let store = state.store.clone();
+    blocking(move || store.save_app_settings(&settings).map_err(err)).await
+}
+
+fn github_client_id(store: &Store) -> CmdResult<String> {
+    store
+        .app_settings()
+        .map_err(err)?
+        .effective_github_client_id()
+        .ok_or_else(|| "no GitHub OAuth Client ID configured".to_string())
+}
+
+#[tauri::command]
+async fn github_login_start(state: State<'_, AppState>, host: String) -> CmdResult<DeviceCode> {
+    let store = state.store.clone();
+    blocking(move || oauth::github_device_start(&host, &github_client_id(&store)?).map_err(err)).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginPoll {
+    /// "pending", "slow_down" or "done".
+    status: &'static str,
+    account: Option<Account>,
+}
+
+/// Polls once. On success the token goes straight into the keychain and the
+/// account is created/updated – the token never reaches the web UI.
+#[tauri::command]
+async fn github_login_poll(
+    state: State<'_, AppState>,
+    host: String,
+    device_code: String,
+    account_id: Option<String>,
+) -> CmdResult<LoginPoll> {
+    let store = state.store.clone();
+    blocking(move || {
+        let client_id = github_client_id(&store)?;
+        match oauth::github_device_poll(&host, &client_id, &device_code).map_err(err)? {
+            PollResult::Pending => Ok(LoginPoll { status: "pending", account: None }),
+            PollResult::SlowDown => Ok(LoginPoll { status: "slow_down", account: None }),
+            PollResult::Token(token) => {
+                let identity = werk_accounts::verify_token(Provider::GitHub, &host, "", &token)
+                    .map_err(err)?;
+                let account = store
+                    .upsert_from_token(Provider::GitHub, &host, &token, &identity, account_id.as_deref())
+                    .map_err(err)?;
+                Ok(LoginPoll { status: "done", account: Some(account) })
+            }
+        }
+    })
+    .await
+}
+
+// ---- project settings ----------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteView {
+    name: String,
+    url: String,
+    host: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectSettingsView {
+    settings: ProjectSettings,
+    remotes: Vec<RemoteView>,
+    /// Accounts whose host matches one of the remotes.
+    suggested_account_ids: Vec<String>,
+    /// Identity git currently resolves for this repo (local > global config).
+    effective_name: Option<String>,
+    effective_email: Option<String>,
+}
+
+#[tauri::command]
+async fn project_settings(state: State<'_, AppState>) -> CmdResult<ProjectSettingsView> {
+    let path = current_repo(&state)?;
+    let store = state.store.clone();
+    blocking(move || {
+        let repo = Repo::open(&path).map_err(err)?;
+        let settings = store.project(repo.workdir()).map_err(err)?;
+        let remotes: Vec<RemoteView> = repo
+            .remote_urls()
+            .map_err(err)?
+            .into_iter()
+            .map(|(name, url)| RemoteView { host: werk_accounts::host_of_url(&url), name, url })
+            .collect();
+        let urls: Vec<String> = remotes.iter().map(|r| r.url.clone()).collect();
+        let suggested_account_ids =
+            store.matching_accounts(&urls).map_err(err)?.into_iter().map(|a| a.id).collect();
+        let cli = repo.cli();
+        Ok(ProjectSettingsView {
+            settings,
+            remotes,
+            suggested_account_ids,
+            effective_name: cli.config_get("user.name"),
+            effective_email: cli.config_get("user.email"),
+        })
+    })
+    .await
+}
+
+/// Saves the settings and writes the resulting commit identity into the repo's
+/// local git config, so commits made outside Werk (terminal, engine plugins)
+/// use the same identity.
+#[tauri::command]
+async fn save_project_settings(
+    state: State<'_, AppState>,
+    settings: ProjectSettings,
+) -> CmdResult<()> {
+    let path = current_repo(&state)?;
+    let store = state.store.clone();
+    blocking(move || {
+        let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let settings = ProjectSettings {
+            account_id: clean(settings.account_id),
+            author_name: clean(settings.author_name),
+            author_email: clean(settings.author_email),
+            display_name: clean(settings.display_name),
+        };
+        let repo = Repo::open(&path).map_err(err)?;
+        let account = match &settings.account_id {
+            Some(id) => Some(store.account(id).map_err(err)?),
+            None => None,
+        };
+        let pick = |over: &Option<String>, from_account: Option<&String>| {
+            over.clone().or_else(|| from_account.filter(|s| !s.is_empty()).cloned())
+        };
+        let name = pick(&settings.author_name, account.as_ref().map(|a| &a.author_name));
+        let email = pick(&settings.author_email, account.as_ref().map(|a| &a.author_email));
+        // Only write values we have; never wipe an identity the user set by hand.
+        let cli = repo.cli();
+        if let Some(n) = &name {
+            cli.config_set_local("user.name", Some(n)).map_err(err)?;
+        }
+        if let Some(e) = &email {
+            cli.config_set_local("user.email", Some(e)).map_err(err)?;
+        }
+        store.save_project(repo.workdir(), &settings).map_err(err)
+    })
+    .await
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let dir = app.path().app_config_dir()?;
+            app.manage(AppState {
+                repo_path: Mutex::new(None),
+                store: Store::new(&dir),
+                settings: werk_settings::SettingsStore::new(&dir),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            environment,
+            open_repo,
+            init_repo,
+            repo_info,
+            status,
+            branches,
+            log,
+            commit_details,
+            commit_file_diff,
+            working_file_diff,
+            stage,
+            unstage,
+            discard,
+            commit,
+            checkout,
+            create_branch,
+            delete_branch,
+            fetch,
+            pull,
+            push,
+            list_accounts,
+            save_account,
+            delete_account,
+            verify_account,
+            connect_with_token,
+            app_settings,
+            save_app_settings,
+            github_login_start,
+            github_login_poll,
+            project_settings,
+            save_project_settings,
+            project::project_overview,
+            project::setup_project,
+            project::project_meta,
+            project::save_project_meta,
+            settings::open_settings,
+            settings::list_programs,
+            settings::save_program,
+            settings::reset_program,
+            settings::add_installation,
+            settings::remove_installation,
+            settings::unhide_installations,
+            settings::list_templates,
+            settings::save_template,
+            settings::delete_template,
+            settings::get_defaults,
+            settings::save_defaults,
+            settings::hosting_namespaces,
+            new_project::check_project_target,
+            new_project::project_slug,
+            new_project::create_project,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Werk");
+}

@@ -1,0 +1,175 @@
+/* Shared layout for the panes of the settings window. Colours come from app.css. */
+.pane {
+  height: 100%;
+  display: flex;
+  min-height: 0;
+}
+.pane-list {
+  width: 250px;
+  flex: none;
+  border-right: 1px solid var(--border);
+  padding: 8px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pane-body {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 28px 40px;
+}
+.pane-body > .inner {
+  max-width: 720px;
+}
+.list-item {
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border-color: transparent;
+  padding: 7px 10px;
+}
+.list-item:hover {
+  background: var(--accent-soft);
+}
+.list-item.active {
+  background: var(--selection);
+  border-color: var(--border-hover);
+}
+.list-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.list-text .label {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.small {
+  font-size: 11px;
+}
+.group-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  padding: 12px 10px 4px;
+}
+.pane-body h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pane-body .lead {
+  margin: 0 0 18px;
+}
+.section {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  background: var(--bg-2);
+}
+.section > h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.section > .hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.field input,
+.field textarea,
+.field select {
+  color: var(--text);
+  font-size: 13px;
+}
+.field textarea {
+  font-family: var(--mono);
+  font-size: 12px;
+  resize: vertical;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row.end {
+  justify-content: flex-end;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+select:focus {
+  outline: none;
+  border-color: var(--border-hover);
+}
+.badge {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--text-dim);
+}
+.msg {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--deleted-bg);
+  color: var(--deleted);
+  margin: 10px 0;
+  white-space: pre-wrap;
+}
+.msg.ok {
+  background: var(--added-bg);
+  color: var(--added);
+}
+.danger {
+  color: var(--deleted);
+}
+.empty {
+  padding: 16px 10px;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}

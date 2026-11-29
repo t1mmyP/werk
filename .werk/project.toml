@@ -1,0 +1,5 @@
+# Werk project metadata. Commit this file: it is shared by everyone working on the project.
+schema = 1
+
+[project]
+name = "Werk"

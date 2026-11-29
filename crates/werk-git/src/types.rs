@@ -1,0 +1,170 @@
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoInfo {
+    pub path: String,
+    pub name: String,
+    /// Short branch name, or `None` when HEAD is detached.
+    pub head_branch: Option<String>,
+    /// Commit HEAD points at; `None` for a freshly initialised repo.
+    pub head_commit: Option<String>,
+    pub is_detached: bool,
+    pub is_unborn: bool,
+    /// e.g. "merge", "rebase", "cherry-pick" when an operation is in progress.
+    pub state: Option<String>,
+    pub remotes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Typechange,
+    Untracked,
+    Conflicted,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusEntry {
+    pub path: String,
+    pub old_path: Option<String>,
+    /// Change between HEAD and the index (what would be committed).
+    pub staged: Option<ChangeKind>,
+    /// Change between the index and the working tree.
+    pub unstaged: Option<ChangeKind>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signature {
+    pub name: String,
+    pub email: String,
+    /// Seconds since the Unix epoch.
+    pub time: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitInfo {
+    pub id: String,
+    pub short_id: String,
+    pub summary: String,
+    pub message: String,
+    pub author: Signature,
+    pub committer: Signature,
+    pub parents: Vec<String>,
+    /// Branch/tag names pointing at this commit.
+    pub refs: Vec<RefLabel>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefLabel {
+    pub name: String,
+    pub kind: RefKind,
+    pub is_head: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RefKind {
+    Local,
+    Remote,
+    Tag,
+}
+
+/// One row of the history view: the commit plus how to draw its graph cell.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphRow {
+    pub commit: CommitInfo,
+    /// Column of the commit dot.
+    pub column: usize,
+    pub segments: Vec<Segment>,
+    /// Number of columns this row needs (for sizing the graph cell).
+    pub width: usize,
+}
+
+/// A line inside a graph cell. Rows are split vertically into top -> center -> bottom.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    pub from: usize,
+    pub to: usize,
+    pub kind: SegmentKind,
+    /// Lane index used to pick a colour.
+    pub color: usize,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SegmentKind {
+    /// top(from) -> bottom(to): a lane passing by this commit.
+    Pass,
+    /// top(from) -> center(to): a lane ending in this commit.
+    In,
+    /// center(from) -> bottom(to): an edge from this commit to a parent.
+    Out,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchInfo {
+    /// Short name, e.g. `main` or `origin/main`.
+    pub name: String,
+    pub kind: RefKind,
+    pub is_head: bool,
+    pub target: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    pub is_binary: bool,
+    /// True when the diff was cut off because it is too large.
+    pub truncated: bool,
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hunk {
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLine {
+    /// ' ' context, '+' added, '-' removed.
+    pub origin: char,
+    pub old_lineno: Option<u32>,
+    pub new_lineno: Option<u32>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetails {
+    pub commit: CommitInfo,
+    pub files: Vec<ChangedFile>,
+}

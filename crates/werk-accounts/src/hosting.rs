@@ -1,0 +1,435 @@
+//! Creating repositories and inviting people on the hosting provider of an account.
+//!
+//! Supported: GitHub (+ Enterprise Server), GitLab, Gitea/Forgejo; Bitbucket can
+//! create repositories but has no API for invitations anymore.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::error::{Error, Result};
+use crate::model::{Account, Provider};
+use crate::secrets;
+
+/// Where a repository can be created: the user's own space or an organisation/group.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Namespace {
+    /// Pass back as `NewRepo::namespace`. Empty = the user's personal namespace.
+    pub id: String,
+    /// Path as it appears in URLs, e.g. `my-studio`.
+    pub path: String,
+    pub display_name: String,
+    pub personal: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRepo {
+    /// [`Namespace::id`]; empty or `None` = personal.
+    #[serde(default)]
+    pub namespace: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "yes")]
+    pub private: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedRepo {
+    /// `owner/name` (GitLab: full path with subgroups).
+    pub full_name: String,
+    pub web_url: String,
+    pub https_url: String,
+    pub ssh_url: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Can clone and pull.
+    Read,
+    /// Can push.
+    Write,
+    /// Can push and manage the repository without destructive admin rights.
+    Maintain,
+    Admin,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteResult {
+    pub who: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+/// True if Werk can create repositories for this provider.
+pub fn can_create(provider: Provider) -> bool {
+    !matches!(provider, Provider::Generic)
+}
+
+/// True if Werk can invite collaborators for this provider.
+pub fn can_invite(provider: Provider) -> bool {
+    matches!(provider, Provider::GitHub | Provider::GitLab | Provider::Gitea)
+}
+
+struct Api {
+    agent: ureq::Agent,
+    base: String,
+    auth: (&'static str, String),
+}
+
+impl Api {
+    fn for_account(account: &Account) -> Result<Self> {
+        let token = secrets::get_token(&account.id)?
+            .ok_or_else(|| Error::Verify(format!("{} has no token – connect the account first", account.label)))?;
+        let host = account.host.trim().trim_end_matches('/');
+        let (base, auth) = match account.provider {
+            Provider::GitHub => (
+                if host == "github.com" { "https://api.github.com".to_string() } else { format!("https://{host}/api/v3") },
+                ("Authorization", format!("Bearer {token}")),
+            ),
+            Provider::GitLab => (format!("https://{host}/api/v4"), ("PRIVATE-TOKEN", token)),
+            Provider::Gitea => (format!("https://{host}/api/v1"), ("Authorization", format!("token {token}"))),
+            Provider::Bitbucket => (
+                "https://api.bitbucket.org/2.0".to_string(),
+                ("Authorization", format!("Basic {}", crate::verify::base64(&format!("{}:{token}", account.username)))),
+            ),
+            Provider::Generic => {
+                return Err(Error::Verify("creating repositories is not available for generic git servers".into()))
+            }
+        };
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .user_agent("Werk")
+            .http_status_as_error(false)
+            .build()
+            .into();
+        Ok(Self { agent, base, auth })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    fn get(&self, path: &str) -> Result<Value> {
+        let url = self.url(path);
+        let resp = self.agent.get(&url).header(self.auth.0, &self.auth.1).header("Accept", "application/json").call();
+        Self::finish(&url, resp)
+    }
+
+    fn send(&self, method: &str, path: &str, body: Value) -> Result<Value> {
+        let url = self.url(path);
+        let req = match method {
+            "PUT" => self.agent.put(&url),
+            _ => self.agent.post(&url),
+        };
+        let resp = req.header(self.auth.0, &self.auth.1).header("Accept", "application/json").send_json(body);
+        Self::finish(&url, resp)
+    }
+
+    fn finish(url: &str, resp: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value> {
+        let mut resp = resp.map_err(|e| Error::Verify(format!("could not reach {url}: {e}")))?;
+        let status = resp.status().as_u16();
+        let text = resp.body_mut().read_to_string().unwrap_or_default();
+        let value: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
+        if (200..300).contains(&status) {
+            return Ok(value);
+        }
+        let detail = error_message(&value);
+        Err(Error::Verify(match status {
+            401 => "the token was rejected (401) – reconnect the account".to_string(),
+            403 => format!("access denied (403) – the token may lack the scope for this (GitHub: repo, GitLab: api). {detail}"),
+            404 => format!("not found (404) – the user, organisation or repository does not exist or is not visible to you. {detail}"),
+            _ => format!("HTTP {status}: {detail}"),
+        }
+        .trim()
+        .to_string()))
+    }
+}
+
+/// Pulls a readable message out of the various provider error bodies.
+fn error_message(v: &Value) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for key in ["message", "error_description", "error"] {
+        match v.get(key) {
+            Some(Value::String(s)) => parts.push(s.clone()),
+            Some(Value::Object(o)) => {
+                // GitLab: {"message": {"name": ["has already been taken"]}}; Bitbucket: {"error": {"message": ...}}
+                if let Some(Value::String(m)) = o.get("message") {
+                    parts.push(m.clone());
+                }
+                for (k, val) in o {
+                    if let Value::Array(a) = val {
+                        let msgs: Vec<String> = a.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+                        if !msgs.is_empty() {
+                            parts.push(format!("{k} {}", msgs.join(", ")));
+                        }
+                    }
+                }
+            }
+            Some(Value::Array(a)) => parts.extend(a.iter().filter_map(|x| x.as_str().map(String::from))),
+            _ => {}
+        }
+    }
+    // GitHub: {"errors": [{"message": "name already exists on this account"}]}
+    if let Some(Value::Array(errs)) = v.get("errors") {
+        parts.extend(errs.iter().filter_map(|e| e.get("message").and_then(|m| m.as_str()).map(String::from)));
+    }
+    if parts.is_empty() {
+        if let Value::String(s) = v {
+            parts.push(s.chars().take(300).collect());
+        }
+    }
+    parts.dedup();
+    parts.join(" – ")
+}
+
+fn s(v: &Value, key: &str) -> String {
+    v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
+}
+
+fn enc(path: &str) -> String {
+    path.replace('%', "%25").replace('/', "%2F").replace(' ', "%20")
+}
+
+/// The user's own namespace plus organisations/groups they can create repositories in.
+pub fn namespaces(account: &Account) -> Result<Vec<Namespace>> {
+    let api = Api::for_account(account)?;
+    let personal = |path: String| Namespace { id: String::new(), display_name: path.clone(), path, personal: true };
+    let mut out = Vec::new();
+    match account.provider {
+        Provider::GitHub | Provider::Gitea => {
+            let me = api.get("/user")?;
+            out.push(personal(s(&me, "login")));
+            // Without the read:org scope GitHub only lists public memberships – not fatal.
+            if let Ok(Value::Array(orgs)) = api.get("/user/orgs?per_page=100") {
+                for o in orgs {
+                    let path = [s(&o, "login"), s(&o, "name"), s(&o, "username")].into_iter().find(|x| !x.is_empty()).unwrap_or_default();
+                    let display = [s(&o, "full_name"), path.clone()].into_iter().find(|x| !x.is_empty()).unwrap_or_default();
+                    out.push(Namespace { id: path.clone(), path, display_name: display, personal: false });
+                }
+            }
+        }
+        Provider::GitLab => {
+            let me = api.get("/user")?;
+            out.push(personal(s(&me, "username")));
+            // Developer (30) can create projects in a group by default.
+            if let Ok(Value::Array(groups)) = api.get("/groups?min_access_level=30&per_page=100") {
+                for g in groups {
+                    let id = g.get("id").map(|i| i.to_string()).unwrap_or_default();
+                    out.push(Namespace { id, path: s(&g, "full_path"), display_name: s(&g, "full_name"), personal: false });
+                }
+            }
+        }
+        Provider::Bitbucket => {
+            let v = api.get("/user/permissions/workspaces?pagelen=100")?;
+            for item in v.get("values").and_then(|x| x.as_array()).into_iter().flatten() {
+                let ws = item.get("workspace").cloned().unwrap_or(Value::Null);
+                let slug = s(&ws, "slug");
+                out.push(Namespace { id: slug.clone(), path: slug, display_name: s(&ws, "name"), personal: false });
+            }
+            if out.is_empty() {
+                return Err(Error::Verify("no Bitbucket workspace found for this account".into()));
+            }
+        }
+        Provider::Generic => unreachable!("rejected in Api::for_account"),
+    }
+    Ok(out)
+}
+
+/// Creates an empty repository (no README, so the first push of the local project fits).
+pub fn create_repo(account: &Account, req: &NewRepo) -> Result<HostedRepo> {
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err(Error::Invalid("the repository needs a name".into()));
+    }
+    let ns = req.namespace.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    let api = Api::for_account(account)?;
+    match account.provider {
+        Provider::GitHub | Provider::Gitea => {
+            let path = match ns {
+                Some(org) => format!("/orgs/{org}/repos"),
+                None => "/user/repos".to_string(),
+            };
+            let v = api.send(
+                "POST",
+                &path,
+                json!({ "name": name, "description": req.description, "private": req.private, "auto_init": false }),
+            )?;
+            Ok(HostedRepo {
+                full_name: s(&v, "full_name"),
+                web_url: s(&v, "html_url"),
+                https_url: s(&v, "clone_url"),
+                ssh_url: s(&v, "ssh_url"),
+            })
+        }
+        Provider::GitLab => {
+            let mut body = json!({
+                "name": name,
+                "path": path_slug(name),
+                "description": req.description,
+                "visibility": if req.private { "private" } else { "public" },
+                "initialize_with_readme": false,
+            });
+            if let Some(id) = ns {
+                body["namespace_id"] = json!(id.parse::<u64>().map(Value::from).unwrap_or(Value::String(id.into())));
+            }
+            let v = api.send("POST", "/projects", body)?;
+            Ok(HostedRepo {
+                full_name: s(&v, "path_with_namespace"),
+                web_url: s(&v, "web_url"),
+                https_url: s(&v, "http_url_to_repo"),
+                ssh_url: s(&v, "ssh_url_to_repo"),
+            })
+        }
+        Provider::Bitbucket => {
+            let ws = ns.ok_or_else(|| Error::Invalid("choose a Bitbucket workspace".into()))?;
+            let slug = path_slug(name);
+            let v = api.send(
+                "POST",
+                &format!("/repositories/{ws}/{slug}"),
+                json!({ "scm": "git", "is_private": req.private, "description": req.description, "name": name }),
+            )?;
+            let links = v.get("links").cloned().unwrap_or(Value::Null);
+            let clone = |kind: &str| {
+                links
+                    .get("clone")
+                    .and_then(|c| c.as_array())
+                    .and_then(|a| a.iter().find(|l| s(l, "name") == kind))
+                    .map(|l| s(l, "href"))
+                    .unwrap_or_default()
+            };
+            Ok(HostedRepo {
+                full_name: s(&v, "full_name"),
+                web_url: links.get("html").map(|h| s(h, "href")).unwrap_or_default(),
+                // Drop the "user@" Bitbucket puts in clone URLs; the account supplies credentials.
+                https_url: strip_userinfo(&clone("https")),
+                ssh_url: clone("ssh"),
+            })
+        }
+        Provider::Generic => unreachable!("rejected in Api::for_account"),
+    }
+}
+
+/// Invites people to `repo` (`HostedRepo::full_name`). GitHub/Gitea take
+/// usernames; GitLab takes usernames or email addresses. Each entry is
+/// reported separately so one typo does not block the others.
+pub fn invite(account: &Account, repo: &str, people: &[String], role: Role) -> Result<Vec<InviteResult>> {
+    if !can_invite(account.provider) {
+        return Err(Error::Verify(format!(
+            "{} has no API for invitations – invite people on the website",
+            account.provider.label()
+        )));
+    }
+    let api = Api::for_account(account)?;
+    let mut results = Vec::new();
+    for who in people.iter().map(|p| p.trim().trim_start_matches('@')).filter(|p| !p.is_empty()) {
+        let r = invite_one(&api, account.provider, repo, who, role);
+        results.push(match r {
+            Ok(message) => InviteResult { who: who.into(), ok: true, message },
+            Err(e) => InviteResult { who: who.into(), ok: false, message: e.to_string() },
+        });
+    }
+    Ok(results)
+}
+
+fn invite_one(api: &Api, provider: Provider, repo: &str, who: &str, role: Role) -> Result<String> {
+    match provider {
+        Provider::GitHub => {
+            let permission = match role {
+                Role::Read => "pull",
+                Role::Write => "push",
+                Role::Maintain => "maintain",
+                Role::Admin => "admin",
+            };
+            let v = api.send("PUT", &format!("/repos/{repo}/collaborators/{who}"), json!({ "permission": permission }))?;
+            Ok(if v.is_null() { "already has access".into() } else { "invitation sent".into() })
+        }
+        Provider::Gitea => {
+            let permission = match role {
+                Role::Read => "read",
+                Role::Write => "write",
+                Role::Maintain | Role::Admin => "admin",
+            };
+            api.send("PUT", &format!("/repos/{repo}/collaborators/{who}"), json!({ "permission": permission }))?;
+            Ok("added as collaborator".into())
+        }
+        Provider::GitLab => {
+            let level = match role {
+                Role::Read => 20,
+                Role::Write => 30,
+                Role::Maintain | Role::Admin => 40,
+            };
+            let project = enc(repo);
+            if who.contains('@') {
+                let v = api.send("POST", &format!("/projects/{project}/invitations"), json!({ "email": who, "access_level": level }))?;
+                // The invitations endpoint reports per-address failures with HTTP 201.
+                if s(&v, "status") == "error" {
+                    return Err(Error::Verify(error_message(&v)));
+                }
+                Ok("invitation email sent".into())
+            } else {
+                let users = api.get(&format!("/users?username={}", enc(who)))?;
+                let id = users
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|u| u.get("id"))
+                    .and_then(|i| i.as_u64())
+                    .ok_or_else(|| Error::Verify(format!("no GitLab user named {who}")))?;
+                api.send("POST", &format!("/projects/{project}/members"), json!({ "user_id": id, "access_level": level }))?;
+                Ok("added as member".into())
+            }
+        }
+        _ => unreachable!("checked by can_invite"),
+    }
+}
+
+/// Repository path as GitLab/Bitbucket want it: lowercase, `-` for spaces.
+pub fn path_slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+fn strip_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    format!("{scheme}://{host}/{path}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs_and_urls() {
+        assert_eq!(path_slug("Moon Fall Demo"), "moon-fall-demo");
+        assert_eq!(strip_userinfo("https://tim@bitbucket.org/ws/x.git"), "https://bitbucket.org/ws/x.git");
+        assert_eq!(strip_userinfo("https://bitbucket.org/ws/x.git"), "https://bitbucket.org/ws/x.git");
+        assert_eq!(enc("group/sub/x"), "group%2Fsub%2Fx");
+    }
+
+    #[test]
+    fn error_messages_from_providers() {
+        let gh = json!({"message": "Repository creation failed.", "errors": [{"message": "name already exists on this account"}]});
+        assert_eq!(error_message(&gh), "Repository creation failed. – name already exists on this account");
+        let gl = json!({"message": {"name": ["has already been taken"]}});
+        assert_eq!(error_message(&gl), "name has already been taken");
+    }
+}

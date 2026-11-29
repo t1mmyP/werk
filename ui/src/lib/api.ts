@@ -1,0 +1,377 @@
+// Typed wrappers around the Tauri commands defined in app/src/lib.rs.
+// Types mirror crates/werk-git/src/types.rs (camelCase via serde).
+import { invoke } from "@tauri-apps/api/core";
+
+export type ChangeKind =
+  | "added"
+  | "modified"
+  | "deleted"
+  | "renamed"
+  | "typechange"
+  | "untracked"
+  | "conflicted";
+export type RefKind = "local" | "remote" | "tag";
+
+export interface RepoInfo {
+  path: string;
+  name: string;
+  headBranch: string | null;
+  headCommit: string | null;
+  isDetached: boolean;
+  isUnborn: boolean;
+  state: string | null;
+  remotes: string[];
+}
+
+export interface StatusEntry {
+  path: string;
+  oldPath: string | null;
+  staged: ChangeKind | null;
+  unstaged: ChangeKind | null;
+}
+
+export interface Signature {
+  name: string;
+  email: string;
+  time: number;
+}
+
+export interface RefLabel {
+  name: string;
+  kind: RefKind;
+  isHead: boolean;
+}
+
+export interface CommitInfo {
+  id: string;
+  shortId: string;
+  summary: string;
+  message: string;
+  author: Signature;
+  committer: Signature;
+  parents: string[];
+  refs: RefLabel[];
+}
+
+export type SegmentKind = "pass" | "in" | "out";
+export interface Segment {
+  from: number;
+  to: number;
+  kind: SegmentKind;
+  color: number;
+}
+
+export interface GraphRow {
+  commit: CommitInfo;
+  column: number;
+  segments: Segment[];
+  width: number;
+}
+
+export interface BranchInfo {
+  name: string;
+  kind: RefKind;
+  isHead: boolean;
+  target: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+}
+
+export interface DiffLine {
+  origin: " " | "+" | "-";
+  oldLineno: number | null;
+  newLineno: number | null;
+  content: string;
+}
+
+export interface Hunk {
+  header: string;
+  lines: DiffLine[];
+}
+
+export interface FileDiff {
+  path: string;
+  oldPath: string | null;
+  kind: ChangeKind;
+  isBinary: boolean;
+  truncated: boolean;
+  hunks: Hunk[];
+}
+
+export interface ChangedFile {
+  path: string;
+  oldPath: string | null;
+  kind: ChangeKind;
+}
+
+export interface CommitDetails {
+  commit: CommitInfo;
+  files: ChangedFile[];
+}
+
+export interface Environment {
+  gitVersion: string | null;
+  lfsVersion: string | null;
+}
+
+export type Provider = "github" | "gitlab" | "gitea" | "bitbucket" | "generic";
+
+export interface Account {
+  id: string;
+  label: string;
+  provider: Provider;
+  host: string;
+  username: string;
+  authorName: string;
+  authorEmail: string;
+  sshKeyPath: string | null;
+  hasToken: boolean;
+}
+
+export interface VerifiedIdentity {
+  username: string;
+  name: string | null;
+  email: string | null;
+}
+
+export interface ProjectSettings {
+  accountId: string | null;
+  authorName: string | null;
+  authorEmail: string | null;
+  displayName: string | null;
+}
+
+export interface ProjectSettingsView {
+  settings: ProjectSettings;
+  remotes: { name: string; url: string; host: string | null }[];
+  suggestedAccountIds: string[];
+  effectiveName: string | null;
+  effectiveEmail: string | null;
+}
+
+export interface AppSettings {
+  githubClientId: string | null;
+}
+
+export interface AppSettingsView {
+  settings: AppSettings;
+  githubLoginAvailable: boolean;
+}
+
+export interface DeviceCode {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  expiresIn: number;
+}
+
+export const PROVIDERS: { id: Provider; label: string; host: string }[] = [
+  { id: "github", label: "GitHub", host: "github.com" },
+  { id: "gitlab", label: "GitLab", host: "gitlab.com" },
+  { id: "gitea", label: "Gitea / Forgejo", host: "" },
+  { id: "bitbucket", label: "Bitbucket", host: "bitbucket.org" },
+  { id: "generic", label: "Other git server", host: "" },
+];
+
+/**
+ * Entries offered in "Add account". Several entries can map to one backend
+ * provider (GitHub Enterprise is a GitHub account on a custom host).
+ */
+export type EntryId = "github" | "github-enterprise" | "gitlab" | "gitea" | "bitbucket" | "generic";
+
+export interface ProviderEntry {
+  id: EntryId;
+  provider: Provider;
+  label: string;
+  desc: string;
+  icons: ("github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "git")[];
+  /** Fixed host; `null` means the user must enter the server. */
+  host: string | null;
+  tokenName: string;
+}
+
+export const ENTRIES: ProviderEntry[] = [
+  { id: "github", provider: "github", label: "GitHub", desc: "github.com", icons: ["github"], host: "github.com", tokenName: "Personal access token" },
+  { id: "github-enterprise", provider: "github", label: "GitHub Enterprise", desc: "Your company's GitHub Enterprise Server", icons: ["github"], host: null, tokenName: "Personal access token" },
+  { id: "gitlab", provider: "gitlab", label: "GitLab", desc: "gitlab.com or self-hosted GitLab", icons: ["gitlab"], host: "gitlab.com", tokenName: "Personal access token" },
+  { id: "gitea", provider: "gitea", label: "Gitea / Forgejo", desc: "Self-hosted Gitea, Forgejo or Codeberg", icons: ["gitea", "forgejo"], host: null, tokenName: "Access token" },
+  { id: "bitbucket", provider: "bitbucket", label: "Bitbucket", desc: "bitbucket.org", icons: ["bitbucket"], host: "bitbucket.org", tokenName: "App password" },
+  { id: "generic", provider: "generic", label: "Other git server", desc: "Any server via HTTPS or SSH", icons: ["git"], host: null, tokenName: "Password or token" },
+];
+
+/** The entry an existing account belongs to (GitHub on a custom host = Enterprise). */
+export function entryOf(a: Pick<Account, "provider" | "host">): ProviderEntry {
+  if (a.provider === "github" && a.host && a.host !== "github.com") return ENTRIES[1];
+  if (a.provider === "gitea" && a.host === "codeberg.org") return { ...ENTRIES[3], icons: ["forgejo"] };
+  return ENTRIES.find((e) => e.provider === a.provider) ?? ENTRIES[ENTRIES.length - 1];
+}
+
+/** Page where the user can create a suitable access token, if known. */
+export function tokenUrl(provider: Provider, host: string): string | null {
+  const h = host.trim() || PROVIDERS.find((p) => p.id === provider)?.host;
+  if (!h) return null;
+  switch (provider) {
+    case "github":
+      return h === "github.com"
+        ? "https://github.com/settings/tokens/new?description=Werk&scopes=repo,read:user,user:email"
+        : `https://${h}/settings/tokens/new?description=Werk&scopes=repo,read:user,user:email`;
+    case "gitlab":
+      return `https://${h}/-/user_settings/personal_access_tokens?name=Werk&scopes=read_api,read_user,read_repository,write_repository`;
+    case "gitea":
+      return `https://${h}/user/settings/applications`;
+    case "bitbucket":
+      return "https://bitbucket.org/account/settings/app-passwords/new";
+    default:
+      return null;
+  }
+}
+
+export const api = {
+  environment: () => invoke<Environment>("environment"),
+  openRepo: (path: string) => invoke<RepoInfo>("open_repo", { path }),
+  initRepo: (path: string) => invoke<RepoInfo>("init_repo", { path }),
+  repoInfo: () => invoke<RepoInfo>("repo_info"),
+  status: () => invoke<StatusEntry[]>("status"),
+  branches: () => invoke<BranchInfo[]>("branches"),
+  log: (limit?: number) => invoke<GraphRow[]>("log", { limit }),
+  commitDetails: (id: string) => invoke<CommitDetails>("commit_details", { id }),
+  commitFileDiff: (id: string, path: string) =>
+    invoke<FileDiff | null>("commit_file_diff", { id, path }),
+  workingFileDiff: (path: string, staged: boolean) =>
+    invoke<FileDiff | null>("working_file_diff", { path, staged }),
+  stage: (paths: string[]) => invoke<void>("stage", { paths }),
+  unstage: (paths: string[]) => invoke<void>("unstage", { paths }),
+  discard: (paths: string[]) => invoke<void>("discard", { paths }),
+  commit: (message: string, amend: boolean) => invoke<void>("commit", { message, amend }),
+  checkout: (branch: string, remote: boolean) => invoke<void>("checkout", { branch, remote }),
+  createBranch: (name: string, start: string | null, checkout: boolean) =>
+    invoke<void>("create_branch", { name, start, checkout }),
+  deleteBranch: (name: string, force: boolean) =>
+    invoke<void>("delete_branch", { name, force }),
+  fetch: () => invoke<string>("fetch"),
+  pull: () => invoke<string>("pull"),
+  push: () => invoke<string>("push"),
+
+  listAccounts: () => invoke<Account[]>("list_accounts"),
+  /** token: undefined = keep stored token, "" = remove, otherwise replace. */
+  saveAccount: (account: Account, token?: string) =>
+    invoke<Account>("save_account", { account, token }),
+  deleteAccount: (id: string) => invoke<void>("delete_account", { id }),
+  verifyAccount: (a: { provider: Provider; host: string; username: string; token?: string; accountId?: string }) =>
+    invoke<VerifiedIdentity>("verify_account", a),
+  /** Verifies the token, then creates/updates the account (identity filled in automatically). */
+  connectWithToken: (a: { provider: Provider; host: string; username: string; token: string; accountId?: string }) =>
+    invoke<Account>("connect_with_token", a),
+  appSettings: () => invoke<AppSettingsView>("app_settings"),
+  saveAppSettings: (settings: AppSettings) => invoke<void>("save_app_settings", { settings }),
+  githubLoginStart: (host: string) => invoke<DeviceCode>("github_login_start", { host }),
+  githubLoginPoll: (host: string, deviceCode: string, accountId?: string) =>
+    invoke<{ status: "pending" | "slow_down" | "done"; account: Account | null }>("github_login_poll", {
+      host,
+      deviceCode,
+      accountId,
+    }),
+  projectSettings: () => invoke<ProjectSettingsView>("project_settings"),
+  saveProjectSettings: (settings: ProjectSettings) =>
+    invoke<void>("save_project_settings", { settings }),
+  projectOverview: (path: string) => invoke<ProjectOverview>("project_overview", { path }),
+  setupProject: (path: string) => invoke<ProjectOverview>("setup_project", { path }),
+  projectMeta: () => invoke<ProjectMetaView>("project_meta"),
+  saveProjectMeta: (meta: ProjectMeta) => invoke<void>("save_project_meta", { meta }),
+};
+
+// ---- project metadata (.werk/project.toml) ----
+
+export type EngineKind = "unreal" | "unity" | "touchdesigner" | "godot" | "generic";
+
+export interface EngineInfo {
+  kind: EngineKind;
+  version: string | null;
+  projectFile: string | null;
+}
+
+export interface ProjectOverview {
+  path: string;
+  folderName: string;
+  name: string | null;
+  icon: string | null;
+  engine: EngineInfo | null;
+  configured: boolean;
+  /** Version the engine's own files report, when it differs from the project file. */
+  detectedVersion: string | null;
+  branch: string | null;
+  missing: boolean;
+  error: string | null;
+}
+
+export interface ProjectMeta {
+  name: string | null;
+  icon: string | null;
+  engine: EngineInfo | null;
+}
+
+export interface ProjectMetaView {
+  meta: ProjectMeta | null;
+  detected: EngineInfo | null;
+  iconPreview: string | null;
+}
+
+export const ENGINE_LABEL: Record<EngineKind, string> = {
+  unreal: "Unreal",
+  unity: "Unity",
+  touchdesigner: "TouchDesigner",
+  godot: "Godot",
+  generic: "Generic",
+};
+
+/**
+ * Short, familiar version for badges: Unity "6000.0.23f1" → "6.0",
+ * "2022.3.40f1" → "2022.3"; other engines as written.
+ */
+export function shortVersion(kind: EngineKind, version: string | null): string | null {
+  if (!version) return null;
+  if (kind === "unity") {
+    const m = version.match(/^(\d+)\.(\d+)/);
+    if (!m) return version;
+    // Unity 6 reports itself as 6000.x internally.
+    return Number(m[1]) >= 6000 ? `${Number(m[1]) / 1000}.${m[2]}` : `${m[1]}.${m[2]}`;
+  }
+  return version;
+}
+
+/** "Unreal 5.4", "Unity 6.0", "TouchDesigner 2025.33230". */
+export function engineLabel(engine: EngineInfo | null): string | null {
+  if (!engine || engine.kind === "generic") return null;
+  const v = shortVersion(engine.kind, engine.version);
+  return v ? `${ENGINE_LABEL[engine.kind]} ${v}` : ENGINE_LABEL[engine.kind];
+}
+
+export const KIND_LETTER: Record<ChangeKind, string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  renamed: "R",
+  typechange: "T",
+  untracked: "U",
+  conflicted: "!",
+};
+
+/** "5 min ago" for recent times, a short date otherwise. */
+export function relativeTime(seconds: number): string {
+  const diff = Date.now() / 1000 - seconds;
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  if (diff < 7 * 86400) return `${Math.floor(diff / 86400)} d ago`;
+  return new Date(seconds * 1000).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}

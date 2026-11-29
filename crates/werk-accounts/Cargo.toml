@@ -1,0 +1,18 @@
+[package]
+name = "werk-accounts"
+description = "Git accounts (GitHub, GitLab, ...) with OS-keychain secrets, and per-project settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+werk-git.workspace = true
+keyring = "4.2.0"
+ureq = { version = "3.5.2", features = ["json"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
