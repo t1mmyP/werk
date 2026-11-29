@@ -3,7 +3,7 @@
 use crate::error::Result;
 
 const SERVICE: &str = "dev.werk.app";
-/// Keychain service used before the rename from "Strata" to "Werk".
+/// Keychain service used before the rename from "Strata" to "werk.".
 const LEGACY_SERVICE: &str = "dev.strata.app";
 
 fn entry_in(service: &str, account_id: &str) -> Result<keyring::Entry> {

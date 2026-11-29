@@ -121,12 +121,12 @@
   <div class="setup">
     <strong>One-time setup for browser sign-in</strong>
     <p class="dim">
-      GitHub only allows browser sign-in for registered apps. Register Werk once in your GitHub account; the
+      GitHub only allows browser sign-in for registered apps. Register werk. once in your GitHub account; the
       Client ID is not a secret.
     </p>
     <ol>
       <li><button class="ghost linkish" onclick={() => openUrl(registerUrl)}>Open "New OAuth App" on GitHub ↗</button></li>
-      <li>Application name <code>Werk</code>, Homepage URL and Callback URL e.g. <code>http://127.0.0.1</code> (not used)</li>
+      <li>Application name <code>werk.</code>, Homepage URL and Callback URL e.g. <code>http://127.0.0.1</code> (not used)</li>
       <li>Tick <b>Enable Device Flow</b>, click <i>Register application</i></li>
       <li>Copy the <b>Client ID</b> and paste it here:</li>
     </ol>

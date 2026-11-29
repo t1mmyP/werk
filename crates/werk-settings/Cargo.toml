@@ -1,6 +1,6 @@
 [package]
 name = "werk-settings"
-description = "Per-user Werk settings: program installations, git defaults per program, project templates and scaffolding"
+description = "Per-user werk. settings: program installations, git defaults per program, project templates and scaffolding"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

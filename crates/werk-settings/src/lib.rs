@@ -1,10 +1,10 @@
-//! Per-user settings of Werk that are not about git accounts:
+//! Per-user settings of werk. that are not about git accounts:
 //!
 //! * **Programs** ([`Program`]): installed engine/editor versions (Unity,
 //!   Unreal, TouchDesigner, Godot, ...) and the git defaults every project of
 //!   that program gets (`.gitignore`, LFS patterns, lockable files).
 //! * **Templates** ([`Template`]): starting points for new projects, per
-//!   program. Werk ships built-in templates; users add their own.
+//!   program. werk. ships built-in templates; users add their own.
 //! * **Defaults** ([`Defaults`]): where new projects go, default branch, ...
 //! * **Scaffolding** ([`scaffold`]): writes a template into a new folder.
 //!

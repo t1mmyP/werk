@@ -35,7 +35,7 @@
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
-  // "strata.recentRepos" is the key from before the rename to Werk.
+  // "strata.recentRepos" is the key from before the rename to werk.
   let recent = $state<string[]>(
     JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem("strata.recentRepos") ?? "[]"),
   );

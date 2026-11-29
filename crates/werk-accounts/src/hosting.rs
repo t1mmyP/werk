@@ -71,12 +71,12 @@ pub struct InviteResult {
     pub message: String,
 }
 
-/// True if Werk can create repositories for this provider.
+/// True if werk. can create repositories for this provider.
 pub fn can_create(provider: Provider) -> bool {
     !matches!(provider, Provider::Generic)
 }
 
-/// True if Werk can invite collaborators for this provider.
+/// True if werk. can invite collaborators for this provider.
 pub fn can_invite(provider: Provider) -> bool {
     matches!(provider, Provider::GitHub | Provider::GitLab | Provider::Gitea)
 }
@@ -109,7 +109,7 @@ impl Api {
         };
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
-            .user_agent("Werk")
+            .user_agent("werk")
             .http_status_as_error(false)
             .build()
             .into();

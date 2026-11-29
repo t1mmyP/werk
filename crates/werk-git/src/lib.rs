@@ -1,4 +1,4 @@
-//! Git core for Werk.
+//! Git core for werk.
 //!
 //! Design: reads (status, history, branches, diffs) go through libgit2 via `git2`
 //! because they are fast and need no output parsing. Everything that writes or

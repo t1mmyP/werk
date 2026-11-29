@@ -67,7 +67,7 @@ pub struct Account {
     pub has_token: bool,
 }
 
-/// Settings Werk keeps for a single repository.
+/// Settings werk. keeps for a single repository.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSettings {
@@ -82,9 +82,13 @@ pub struct ProjectSettings {
     /// Optional display name for the project (defaults to the folder name).
     #[serde(default)]
     pub display_name: Option<String>,
+    /// The user deliberately chose system git defaults (no account), so werk.
+    /// must not assign one automatically when the project is opened.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system_defaults: bool,
 }
 
-/// Global Werk settings that are not tied to an account or project.
+/// Global werk. settings that are not tied to an account or project.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {

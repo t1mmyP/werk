@@ -167,7 +167,14 @@ fn run(app: &AppHandle, store: &Store, settings: &SettingsStore, req: NewProject
         return Err(format!("{e}\n\nThe project folder was created at {}.", root.display()));
     }
     store
-        .save_project(&root, &ProjectSettings { account_id: account.as_ref().map(|a| a.id.clone()), ..Default::default() })
+        .save_project(
+            &root,
+            &ProjectSettings {
+                account_id: account.as_ref().map(|a| a.id.clone()),
+                system_defaults: account.is_none(),
+                ..Default::default()
+            },
+        )
         .map_err(err)?;
     report.send("git", "done", format!("Repository on branch {}", defaults.default_branch));
 
@@ -279,14 +286,14 @@ fn init_git(
         }
     }
     cli.stage_all().map_err(err)?;
-    cli.commit(&format!("Initial commit\n\nCreated with Werk from the template \"{template_name}\"."), false)
+    cli.commit(&format!("Initial commit\n\nCreated with werk. from the template \"{template_name}\"."), false)
         .map_err(err)?;
     Ok(())
 }
 
 /// Adds the hosted repository as `origin` and pushes with the account's credentials.
 fn publish(root: &Path, account: &Account, repo: &HostedRepo) -> Result<(), String> {
-    // Token -> HTTPS (Werk's credential helper); only an SSH key -> SSH.
+    // Token -> HTTPS (werk's credential helper); only an SSH key -> SSH.
     let url = if account.has_token || account.ssh_key_path.is_none() { &repo.https_url } else { &repo.ssh_url };
     if url.is_empty() {
         return Err("the provider returned no clone URL".into());

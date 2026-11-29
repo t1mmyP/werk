@@ -1,6 +1,6 @@
 [package]
 name = "werk-git"
-description = "Git core for Werk: fast reads via libgit2, writes/network/LFS via the git CLI"
+description = "Git core for werk. (fast reads via libgit2, writes/network/LFS via the git CLI)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

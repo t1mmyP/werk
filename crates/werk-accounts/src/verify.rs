@@ -25,7 +25,7 @@ pub fn verify_token(provider: Provider, host: &str, username: &str, token: &str)
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
-        .user_agent("Werk")
+        .user_agent("werk")
         .build()
         .into();
 

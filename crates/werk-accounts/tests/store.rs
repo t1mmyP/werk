@@ -42,8 +42,48 @@ fn accounts_and_projects_round_trip() {
     // Trailing slashes (and on Windows, case) do not create a second entry.
     assert_eq!(store.project(Path::new("D:/Projects/MyGame/")).unwrap(), settings);
 
+    // Verbatim Windows prefix maps to the same entry.
+    if cfg!(windows) {
+        assert_eq!(store.project(Path::new(r"\\?\D:\Projects\MyGame")).unwrap(), settings);
+    }
+
     // Deleting an account unassigns it from projects.
     store.delete_account(&work.id).unwrap();
     assert_eq!(store.accounts().unwrap().len(), 1);
     assert_eq!(store.project(repo).unwrap().account_id, None);
+}
+
+#[test]
+fn guesses_the_account_of_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let mk = |label: &str, user: &str, email: &str| {
+        let mut a = account(label, "github.com");
+        a.username = user.into();
+        a.author_email = email.into();
+        store.save_account(a, None).unwrap()
+    };
+    let private = mk("privat", "tim", "tim@home.de");
+    let work = mk("firma", "tim-work", "tim@firma.de");
+    let gitlab = store.save_account(account("gitlab", "gitlab.com"), None).unwrap();
+    let guess = |urls: &[&str], email: Option<&str>, default: Option<&str>, fallback: Option<&str>| {
+        let urls: Vec<String> = urls.iter().map(|s| s.to_string()).collect();
+        store.guess_account(&urls, email, default, fallback).unwrap().map(|a| a.label)
+    };
+
+    // Repository owner beats everything else.
+    assert_eq!(guess(&["git@github.com:Tim-Work/game.git"], Some("tim@home.de"), Some(&private.id), None).as_deref(), Some("firma"));
+    // Then the commit email.
+    assert_eq!(guess(&["https://github.com/studio/game.git"], Some("tim@firma.de"), Some(&private.id), None).as_deref(), Some("firma"));
+    // Then the default account, if it is on the remote's host.
+    assert_eq!(guess(&["https://github.com/studio/game.git"], None, Some(&work.id), None).as_deref(), Some("firma"));
+    assert_eq!(guess(&["https://github.com/studio/game.git"], None, Some(&gitlab.id), None), None);
+    // A single account on the host is enough.
+    assert_eq!(guess(&["https://gitlab.com/studio/game.git"], None, None, None).as_deref(), Some("gitlab"));
+    // No account on the host -> none.
+    assert_eq!(guess(&["https://bitbucket.org/studio/game.git"], Some("tim@home.de"), Some(&private.id), None), None);
+    // Local repositories: email, else the fallback.
+    assert_eq!(guess(&[], Some("TIM@home.de"), None, Some(&work.id)).as_deref(), Some("privat"));
+    assert_eq!(guess(&[], None, Some(&private.id), Some(&work.id)).as_deref(), Some("firma"));
+    assert_eq!(guess(&[], None, Some(&private.id), None), None);
 }

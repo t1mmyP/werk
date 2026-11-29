@@ -1,6 +1,6 @@
-//! Project metadata for Werk.
+//! Project metadata for werk.
 //!
-//! Every Werk project carries a committed `.werk/project.toml` that describes
+//! Every werk. project carries a committed `.werk/project.toml` that describes
 //! it for the whole team: display name, icon, and which engine (and version)
 //! it is built with. Later, pipeline definitions live next to it.
 //!
@@ -31,7 +31,7 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Folder inside the repository that holds Werk's committed metadata.
+/// Folder inside the repository that holds werk's committed metadata.
 pub const DIR: &str = ".werk";
 /// Name of the metadata file inside [`DIR`].
 pub const FILE: &str = "project.toml";
@@ -54,7 +54,7 @@ pub fn save(root: &Path, file: &ProjectFile) -> Result<()> {
     let dir = root.join(DIR);
     std::fs::create_dir_all(&dir)?;
     let text = format!(
-        "# Werk project metadata. Commit this file: it is shared by everyone working on the project.\n{}",
+        "# werk. project metadata. Commit this file: it is shared by everyone working on the project.\n{}",
         toml::to_string_pretty(file)?
     );
     let tmp = dir.join(format!("{FILE}.tmp"));
