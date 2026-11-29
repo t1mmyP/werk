@@ -5,6 +5,7 @@
   import { api, engineLabel, errorText, type Environment, type ProjectOverview } from "./api";
   import EngineIcon from "./EngineIcon.svelte";
   import ProjectIcon from "./ProjectIcon.svelte";
+  import RemoteRepos from "./RemoteRepos.svelte";
 
   let {
     recent,
@@ -12,22 +13,24 @@
     error,
     onOpen,
     onPick,
-    onAccounts,
     onRemove,
     onSettings,
     onNewProject,
+    onClone,
   }: {
     recent: string[];
     env: Environment | null;
     error: string | null;
     onOpen: (path: string) => void;
-    onPick: (init: boolean) => void;
-    onAccounts: () => void;
+    onPick: () => void;
     onRemove: (path: string) => void;
-    /** Optional: shown in the header when set. */
+    /** Optional: shown in the footer when set. */
     onSettings?: () => void;
     onNewProject?: () => void;
+    onClone?: () => void;
   } = $props();
+
+  let view = $state<"local" | "remote">("local");
 
   let overviews = $state<Record<string, ProjectOverview>>({});
   let query = $state("");
@@ -35,8 +38,17 @@
   let busyPath = $state<string | null>(null);
   let localError = $state<string | null>(null);
 
+  // Also picks up projects added while the screen is open (e.g. a finished clone).
+  const requested = new Set<string>();
+  $effect(() => {
+    for (const path of recent) {
+      if (requested.has(path)) continue;
+      requested.add(path);
+      load(path);
+    }
+  });
+
   onMount(() => {
-    for (const path of recent) load(path);
     const close = () => (menuFor = null);
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
@@ -91,22 +103,35 @@
       <span class="dim tagline">Version management for interactive projects</span>
     </div>
     <span class="spacer"></span>
+    {#if onClone}<button onclick={onClone}>Clone…</button>{/if}
     {#if onNewProject}<button onclick={onNewProject}>New project…</button>{/if}
-    <button class="primary" onclick={() => onPick(false)}>Open repository…</button>
-    <button onclick={() => onPick(true)}>New repository…</button>
-    <button class="ghost" onclick={onAccounts}>Git accounts…</button>
-    {#if onSettings}<button class="ghost" title="Settings" onclick={onSettings}>⚙</button>{/if}
+    <button class="primary" onclick={onPick}>Open project…</button>
   </header>
 
   <main>
-    {#if recent.length}
-      <div class="toolbar">
-        <h2>Projects <span class="dim">{recent.length}</span></h2>
-        <span class="spacer"></span>
-        {#if recent.length > 4}
-          <input class="search" type="search" placeholder="Filter projects…" bind:value={query} />
-        {/if}
+    <div class="toolbar">
+      <div class="views" role="tablist">
+        <button role="tab" class:active={view === "local"} aria-selected={view === "local"} onclick={() => (view = "local")}>
+          Projects <span class="dim">{recent.length}</span>
+        </button>
+        <button role="tab" class:active={view === "remote"} aria-selected={view === "remote"} onclick={() => (view = "remote")}>
+          From accounts
+        </button>
       </div>
+      <span class="spacer"></span>
+      {#if view === "remote" || recent.length > 4}
+        <input
+          class="search"
+          type="search"
+          placeholder={view === "remote" ? "Filter repositories…" : "Filter projects…"}
+          bind:value={query}
+        />
+      {/if}
+    </div>
+
+    {#if view === "remote"}
+      <RemoteRepos {query} />
+    {:else if recent.length}
 
       <div class="list">
         <div class="row head dim" aria-hidden="true">
@@ -130,7 +155,7 @@
             onkeydown={(e) => e.key === "Enter" && activate(path)}
             oncontextmenu={(e) => openMenu(e, path)}
           >
-            <ProjectIcon src={o?.icon ?? null} name={title(path)} colorKey={path} size={34} />
+            <ProjectIcon src={o?.icon ?? null} name={title(path)} colorKey={path} size={28} />
             <div class="namecol">
               <div class="name">{title(path)}</div>
               <div class="path dim">{path}</div>
@@ -199,10 +224,11 @@
     {:else}
       <div class="empty">
         <h2>No projects yet</h2>
-        <p class="dim">Open an existing repository or create a new one to get started.</p>
+        <p class="dim">Open an existing project, clone one or create a new one to get started.</p>
         <div class="empty-actions">
-          <button class="primary" onclick={() => onPick(false)}>Open repository…</button>
-          <button onclick={() => onPick(true)}>New repository…</button>
+          <button class="primary" onclick={onPick}>Open project…</button>
+          {#if onClone}<button onclick={onClone}>Clone…</button>{/if}
+          {#if onNewProject}<button onclick={onNewProject}>New project…</button>{/if}
         </div>
       </div>
     {/if}
@@ -211,10 +237,14 @@
   </main>
 
   <footer class="dim">
-    {#if env}
-      {env.gitVersion ?? "⚠ git not found on PATH — install git to commit and sync"}
-      {#if env.gitVersion}· {env.lfsVersion ? "Git LFS available" : "Git LFS not installed"}{/if}
-    {/if}
+    <span>
+      {#if env}
+        {env.gitVersion ?? "⚠ git not found on PATH — install git to commit and sync"}
+        {#if env.gitVersion}· {env.lfsVersion ? "Git LFS available" : "Git LFS not installed"}{/if}
+      {/if}
+    </span>
+    <span class="spacer"></span>
+    {#if onSettings}<button class="ghost settings" title="Settings" onclick={onSettings}>⚙</button>{/if}
   </footer>
 </div>
 
@@ -254,51 +284,67 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 24px 24px 32px;
     width: 100%;
-    max-width: 1280px;
-    margin: 0 auto;
   }
   .toolbar {
     display: flex;
     align-items: center;
-    margin-bottom: 14px;
+    padding: 14px 24px 10px;
   }
   h2 {
     margin: 0;
     font-size: 15px;
   }
+  .views {
+    display: flex;
+    gap: 18px;
+  }
+  .views button {
+    padding: 2px 0;
+    background: none;
+    border: none;
+    border-radius: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-dim);
+    box-shadow: inset 0 -2px 0 transparent;
+  }
+  .views button:hover {
+    color: var(--text);
+  }
+  .views button.active {
+    color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
   .search {
     width: 260px;
   }
   .list {
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--bg-2);
+    border-top: 1px solid var(--border);
   }
   .row {
     display: grid;
-    grid-template-columns: 34px minmax(0, 2.4fr) minmax(130px, 1fr) minmax(90px, 0.7fr) minmax(130px, 0.9fr) 32px;
+    grid-template-columns: 28px minmax(0, 2.4fr) minmax(130px, 1fr) minmax(90px, 0.7fr) minmax(130px, 0.9fr) 28px;
     gap: 16px;
     align-items: center;
-    padding: 10px 14px;
+    padding: 6px 24px;
   }
   .row.head {
-    padding-top: 8px;
-    padding-bottom: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding-top: 5px;
+    padding-bottom: 5px;
     font-size: 10px;
     text-transform: uppercase;
     letter-spacing: 0.08em;
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
   .item {
     position: relative;
     cursor: pointer;
-    border-bottom: 1px solid var(--border);
-  }
-  .item:last-child {
-    border-bottom: none;
-    border-radius: 0 0 10px 10px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   }
   .item:hover,
   .item:focus-visible {
@@ -391,7 +437,7 @@
     background: var(--accent-soft);
   }
   .nomatch {
-    padding: 14px;
+    padding: 14px 24px;
     margin: 0;
   }
   .empty {
@@ -408,7 +454,7 @@
     justify-content: center;
   }
   .error {
-    margin-top: 16px;
+    margin: 16px 24px;
     padding: 8px 10px;
     border: 1px solid var(--deleted);
     border-radius: 6px;
@@ -416,8 +462,16 @@
     white-space: pre-wrap;
   }
   footer {
-    padding: 6px 24px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px 4px 24px;
     font-size: 11px;
     border-top: 1px solid var(--border);
+  }
+  footer .settings {
+    padding: 2px 8px;
+    font-size: 24px;
+    line-height: 1;
   }
 </style>

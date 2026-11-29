@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "clone",
+  "description": "Permissions for the clone window",
+  "windows": ["clone"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "core:window:allow-show",
+    "core:window:allow-set-position",
+    "dialog:default",
+    "opener:default"
+  ]
+}
