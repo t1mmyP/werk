@@ -2,6 +2,12 @@
   // Line icons on a 24×24 grid (Lucide style, ISC licence), drawn with the text colour.
   const PATHS = {
     home: "M3 10.5 12 3l9 7.5M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5",
+    back: "M19 12H5M12 19l-7-7 7-7",
+    users:
+      "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+    book: "M4 19.5V5a2 2 0 0 1 2-2h14v18H6.5a2.5 2.5 0 0 1 0-5H20",
+    external: "M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+    chart: "M3 3v18h18M7 16v-4M12 16V8M17 16v-7",
     fetch: "M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5",
     pull: "M12 3v12M7 10l5 5 5-5M5 21h14",
     push: "M12 21V9M7 14l5-5 5 5M5 3h14",

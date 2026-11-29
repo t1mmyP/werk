@@ -4,6 +4,7 @@
 //! (large status scans, network fetches) never freeze the window.
 
 mod clone;
+mod home;
 mod new_project;
 mod project;
 mod settings;
@@ -544,6 +545,10 @@ pub fn run() {
             github_login_poll,
             project_settings,
             save_project_settings,
+            home::project_readme,
+            home::repo_stats,
+            home::repo_access,
+            home::invite_people,
             project::project_overview,
             project::setup_project,
             project::project_meta,

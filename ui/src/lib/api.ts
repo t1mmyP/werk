@@ -278,6 +278,10 @@ export const api = {
   projectSettings: () => invoke<ProjectSettingsView>("project_settings"),
   saveProjectSettings: (settings: ProjectSettings) =>
     invoke<void>("save_project_settings", { settings }),
+  projectReadme: () => invoke<Readme | null>("project_readme"),
+  repoStats: () => invoke<RepoStats>("repo_stats"),
+  repoAccess: () => invoke<AccessView>("repo_access"),
+  invitePeople: (people: string[], role: Role) => invoke<InviteResult[]>("invite_people", { people, role }),
   projectOverview: (path: string) => invoke<ProjectOverview>("project_overview", { path }),
   setupProject: (path: string) => invoke<ProjectOverview>("setup_project", { path }),
   projectMeta: () => invoke<ProjectMetaView>("project_meta"),
@@ -285,6 +289,56 @@ export const api = {
   projectEngineStatus: () => invoke<EngineStatus>("project_engine_status"),
   launchProject: (installationId: string | null) => invoke<void>("launch_project", { installationId }),
 };
+
+// ---- project home ----
+
+export interface Readme {
+  name: string;
+  content: string;
+  markdown: boolean;
+  truncated: boolean;
+}
+
+export interface RepoStats {
+  commits: number;
+  contributors: number;
+  topContributors: { name: string; email: string; commits: number }[];
+  firstCommit: number | null;
+  lastCommit: number | null;
+  localBranches: number;
+  remoteBranches: number;
+  tags: number;
+  files: number;
+  sizeBytes: number;
+}
+
+export type Role = "read" | "write" | "maintain" | "admin";
+
+export interface Collaborator {
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+  webUrl: string | null;
+  role: string | null;
+  pending: boolean;
+}
+
+export interface AccessView {
+  status: "ok" | "noRemote" | "noAccount" | "unsupported" | "error";
+  account: Account | null;
+  repo: string | null;
+  host: string | null;
+  webUrl: string | null;
+  canInvite: boolean;
+  people: Collaborator[];
+  error: string | null;
+}
+
+export interface InviteResult {
+  who: string;
+  ok: boolean;
+  message: string;
+}
 
 export interface EngineStatus {
   engine: EngineInfo | null;

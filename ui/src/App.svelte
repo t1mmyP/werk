@@ -15,6 +15,7 @@
   import ChangesView from "./lib/ChangesView.svelte";
   import { cloneApi, onOpenProject, onProjectCloned } from "./lib/cloneApi";
   import HistoryView from "./lib/HistoryView.svelte";
+  import HomeView from "./lib/HomeView.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import ProjectSettingsView from "./lib/ProjectSettingsView.svelte";
   import Icon from "./lib/Icon.svelte";
@@ -33,7 +34,7 @@
   let status = $state<StatusEntry[]>([]);
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
-  let tab = $state<"changes" | "history" | "settings">("changes");
+  let tab = $state<"home" | "changes" | "history" | "settings">("home");
   let showNewProject = $state(false);
   let projectAccount = $state<Account | null>(null);
   let displayName = $state<string | null>(null);
@@ -144,7 +145,7 @@
     try {
       info = init ? await api.initRepo(path) : await api.openRepo(path);
       remember(info.path);
-      tab = "changes";
+      tab = "home";
       await Promise.all([refresh(), loadProjectMeta()]);
     } catch (e) {
       showError(errorText(e));
@@ -211,12 +212,13 @@
 {:else}
   <div class="shell">
     <header use:dragRegion class:mac={isMac}>
-      <button class="home" onclick={closeRepo} title="Home – all projects" aria-label="Home">
-        <Icon name="home" size={17} />
+      <button class="back" onclick={closeRepo} title="Back to all projects" aria-label="Back to all projects">
+        <Icon name="back" size={17} />
       </button>
       <span class="divider"></span>
       <Tabs
         tabs={[
+          { id: "home", label: "Home", icon: "home" },
           { id: "history", label: "History", icon: "history" },
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
           { id: "settings", label: "Project settings", icon: "sliders" },
@@ -278,7 +280,9 @@
         onManagePrograms={() => openSettings("programs")}
       />
       <main>
-        {#if tab === "changes"}
+        {#if tab === "home"}
+          <HomeView {info} onManageAccounts={() => openSettings("accounts")} />
+        {:else if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
           <HistoryView {rows} onError={showError} />
@@ -324,7 +328,7 @@
     padding-left: 80px;
     padding-right: 10px;
   }
-  .home {
+  .back {
     width: 32px;
     height: 32px;
     display: grid;
@@ -337,7 +341,7 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     transition: background 0.12s, color 0.12s;
   }
-  .home:hover:not(:disabled) {
+  .back:hover:not(:disabled) {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-fg);
