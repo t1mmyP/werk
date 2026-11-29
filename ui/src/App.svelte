@@ -32,10 +32,11 @@
   let showNewProject = $state(false);
   let projectAccount = $state<Account | null>(null);
   let displayName = $state<string | null>(null);
+  let projectIcon = $state<string | null>(null);
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
-  // "strata.recentRepos" is the key from before the rename to Werk.
+  // "strata.recentRepos" is the key from before the rename to werk.
   let recent = $state<string[]>(
     JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem("strata.recentRepos") ?? "[]"),
   );
@@ -92,6 +93,7 @@
       projectAccount = accounts.find((a) => a.id === view.settings.accountId) ?? null;
       // .werk/project.toml wins; the local setting is the pre-.werk fallback.
       displayName = meta?.meta?.name ?? view.settings.displayName;
+      projectIcon = meta?.iconPreview ?? null;
     } catch {
       projectAccount = null;
     }
@@ -136,6 +138,7 @@
     rows = [];
     projectAccount = null;
     displayName = null;
+    projectIcon = null;
   }
 
   /** Settings (incl. git accounts) live in their own window. */
@@ -199,7 +202,7 @@
     </header>
 
     <div class="body">
-      <Sidebar {info} {displayName} {branches} onChanged={refresh} onError={showError} />
+      <Sidebar {info} {displayName} {projectIcon} {branches} onChanged={refresh} onError={showError} />
       <main>
         {#if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />

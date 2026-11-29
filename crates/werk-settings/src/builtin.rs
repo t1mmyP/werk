@@ -1,4 +1,4 @@
-//! Defaults shipped with Werk: git setup per program and starter templates.
+//! Defaults shipped with werk. (git setup per program and starter templates).
 
 use werk_project::EngineKind;
 
@@ -147,8 +147,8 @@ pub fn program(kind: EngineKind) -> Program {
     }
 }
 
-const README: &str = "# {{name}}\n\n{{program}} project{{version_suffix}}, managed with Werk.\n\n\
-## Getting started\n\n1. Clone the repository with Werk (Git LFS is set up automatically).\n\
+const README: &str = "# {{name}}\n\n{{program}} project{{version_suffix}}, managed with werk.\n\n\
+## Getting started\n\n1. Clone the repository with werk. (Git LFS is set up automatically).\n\
 2. Open the project in {{program}}.\n";
 
 fn readme() -> TemplateFile {
@@ -177,7 +177,7 @@ fn template(id: &str, name: &str, desc: &str, program: EngineKind) -> Template {
     }
 }
 
-/// Templates shipped with Werk.
+/// Templates shipped with werk.
 pub fn templates() -> Vec<Template> {
     vec![
         Template {
@@ -186,7 +186,7 @@ pub fn templates() -> Vec<Template> {
             ..template(
                 "unity",
                 "Unity project",
-                "Unity project at the repository root with the usual asset folders. Werk lets the selected Unity editor create the project.",
+                "Unity project at the repository root with the usual asset folders. werk. lets the selected Unity editor create the project.",
                 EngineKind::Unity,
             )
         },

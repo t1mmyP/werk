@@ -62,7 +62,7 @@
     {#if defaults}
       <div class="section">
         <h3>New projects</h3>
-        <p class="hint dim">Werk preselects these values. It also remembers your last choices.</p>
+        <p class="hint dim">werk. preselects these values. It also remembers your last choices.</p>
         <label class="field">Projects folder
           <div class="row">
             <input class="grow" bind:value={defaults.projectsDir} placeholder="e.g. D:\Projects" />
@@ -91,7 +91,7 @@
         <h3>GitHub sign-in</h3>
         <p class="hint dim">
           "Sign in with browser" needs the Client ID of a GitHub OAuth App with Device Flow enabled. Leave it empty
-          to use the one built into Werk (if any).
+          to use the one built into werk. (if any).
         </p>
         <label class="field">OAuth Client ID
           <input bind:value={app.githubClientId} placeholder="Ov23li…" />

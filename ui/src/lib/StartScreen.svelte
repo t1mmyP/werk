@@ -182,7 +182,7 @@
                       Show in file manager
                     </button>
                     <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; setup(path); }}>
-                      {o?.configured ? "Refresh engine info" : "Set up Werk project"}
+                      {o?.configured ? "Refresh engine info" : "Set up werk. project"}
                     </button>
                   {/if}
                   <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; onRemove(path); }}>

@@ -156,7 +156,7 @@
         </div>
         {#if readonly}
           <div class="section notice">
-            <span class="grow dim">Built-in templates are updated with Werk. To change one, duplicate it and edit the copy.</span>
+            <span class="grow dim">Built-in templates are updated with werk. To change one, duplicate it and edit the copy.</span>
             <button class="primary" onclick={duplicate}>Duplicate</button>
           </div>
         {/if}
@@ -179,7 +179,7 @@
           <div class="section">
             <h3>Engine project</h3>
             <p class="hint dim">
-              Copy a prepared project folder (e.g. an Unreal or TouchDesigner starter project). Werk can also let the
+              Copy a prepared project folder (e.g. an Unreal or TouchDesigner starter project). werk. can also let the
               engine create the project itself.
             </p>
             <label class="field">Copy from folder

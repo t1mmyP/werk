@@ -27,6 +27,19 @@ pub fn host_of_url(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
+/// First path segment of a remote URL – the user/organisation that owns the
+/// repository, e.g. `octo` for `git@github.com:octo/game.git`.
+pub fn owner_of_url(url: &str) -> Option<String> {
+    host_of_url(url)?;
+    let url = url.trim();
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => url.split_once(':')?.1,
+    };
+    let owner = path.trim_start_matches('/').split('/').next()?;
+    (!owner.is_empty() && !owner.ends_with(".git")).then(|| owner.to_string())
+}
+
 /// True if `remote_host` belongs to an account configured for `account_host`.
 pub fn hosts_match(account_host: &str, remote_host: &str) -> bool {
     let strip = |h: &str| h.trim().trim_end_matches('/').to_ascii_lowercase();
@@ -48,6 +61,15 @@ mod tests {
         assert_eq!(host_of_url("C:\\repos\\x"), None);
         assert_eq!(host_of_url("/srv/git/x.git"), None);
         assert_eq!(host_of_url("file:///srv/x"), None);
+    }
+
+    #[test]
+    fn extracts_repository_owner() {
+        assert_eq!(owner_of_url("https://github.com/Octo/b.git").as_deref(), Some("Octo"));
+        assert_eq!(owner_of_url("git@github.com:octo/b.git").as_deref(), Some("octo"));
+        assert_eq!(owner_of_url("ssh://git@gitlab.com:2222/team/sub/b.git").as_deref(), Some("team"));
+        assert_eq!(owner_of_url("https://host/b.git"), None);
+        assert_eq!(owner_of_url("C:\\repos\\x"), None);
     }
 
     #[test]

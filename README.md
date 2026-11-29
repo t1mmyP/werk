@@ -1,4 +1,4 @@
-# Werk
+# werk.
 
 Versionsverwaltung für interaktive Projekte (Unity, Unreal, TouchDesigner, …).
 Basis ist ein plattformübergreifender Git-Client (Windows, macOS, Linux).
@@ -53,13 +53,13 @@ npm run tauri build    # Installer/Bundle erzeugen
 - **Projekt-Settings** (`projects.json`, pro Repo-Pfad): zugewiesener Account, Commit-Identität, Anzeigename.
   Die Identität wird zusätzlich in die lokale `.git/config` geschrieben, damit auch Commits aus dem Terminal
   oder aus Engine-Plugins passen.
-- **Wie der Account greift:** Bei jedem git-Aufruf eines Projekts setzt Werk `-c credential.helper=` (leert
+- **Wie der Account greift:** Bei jedem git-Aufruf eines Projekts setzt werk. `-c credential.helper=` (leert
   systemweite Helper wie den Git Credential Manager) und registriert sich selbst als einzigen Helper
   (`werk credential-helper …`). Der Token wird nur für den Host des Accounts herausgegeben. Bei SSH-Remotes
   wird `GIT_SSH_COMMAND` auf den Key des Accounts gesetzt. So können zwei Projekte auf demselben Host
   verschiedene Accounts nutzen.
 
-**GitHub-Login im Browser** nutzt den OAuth Device Flow (kein Client Secret nötig). Dafür braucht Werk
+**GitHub-Login im Browser** nutzt den OAuth Device Flow (kein Client Secret nötig). Dafür braucht werk.
 einmalig eine registrierte GitHub OAuth App mit aktiviertem „Device Flow“. Die Client ID wird entweder in der
 App eingegeben (`settings.json`) oder beim Build fest eingebaut:
 
@@ -92,7 +92,7 @@ Die Settings öffnen sich in einem eigenen Fenster (⚙ auf der Startseite oder 
 und enthält das Scaffolding. Was das Team teilen soll, landet im Repo unter `.werk/`.
 
 **New project** (Startseite) führt durch: Template + Version → Name/Ort → Account, Repository beim Hoster
-(Owner = eigener Account oder Organisation/Gruppe, privat/öffentlich) und Einladungen → Anlegen. Werk erzeugt
+(Owner = eigener Account oder Organisation/Gruppe, privat/öffentlich) und Einladungen → Anlegen. werk. erzeugt
 den Ordner, `git init` auf dem Default-Branch, `git lfs install --local`, Commit-Identität des Accounts, den
 ersten Commit, legt das Repository über die API an (`crates/werk-accounts/src/hosting.rs`: GitHub/Enterprise,
 GitLab, Gitea/Forgejo, Bitbucket), pusht und lädt Leute ein (GitHub/Gitea: Usernames, GitLab: Usernames oder

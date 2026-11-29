@@ -1,4 +1,4 @@
-//! Git accounts and per-project settings for Werk.
+//! Git accounts and per-project settings for werk.
 //!
 //! * Account metadata (provider, host, username, commit identity, SSH key) lives
 //!   in `accounts.json` in the app's config directory.

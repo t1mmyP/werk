@@ -6,7 +6,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use crate::error::{Error, Result};
 use crate::model::{Account, AppSettings, ProjectSettings, Provider};
 use crate::verify::VerifiedIdentity;
-use crate::remote::{host_of_url, hosts_match};
+use crate::remote::{host_of_url, hosts_match, owner_of_url};
 use crate::secrets;
 
 /// File-backed store for accounts and project settings in the app config dir.
@@ -172,6 +172,8 @@ impl Store {
 
     fn key(repo: &Path) -> String {
         let s = repo.to_string_lossy().replace('\\', "/");
+        // Canonicalised Windows paths carry a verbatim prefix (`\\?\D:\...`).
+        let s = s.strip_prefix("//?/").unwrap_or(&s);
         let s = s.trim_end_matches('/');
         // Windows paths are case-insensitive.
         if cfg!(windows) { s.to_lowercase() } else { s.to_string() }
@@ -200,5 +202,40 @@ impl Store {
             .into_iter()
             .filter(|a| hosts.iter().any(|h| hosts_match(&a.host, h)))
             .collect())
+    }
+
+    /// Picks the account a repository most likely belongs to, for projects
+    /// that have none assigned yet (cloned outside werk., created with `git init`).
+    ///
+    /// With remotes, only accounts on a remote's host qualify; among those the
+    /// first wins of: username = repository owner, author email = `email`, the
+    /// default account, the only candidate. Without remotes: author email =
+    /// `email`, else `fallback_id` (the default account, for brand-new repos).
+    pub fn guess_account(
+        &self,
+        remote_urls: &[String],
+        email: Option<&str>,
+        default_id: Option<&str>,
+        fallback_id: Option<&str>,
+    ) -> Result<Option<Account>> {
+        let email_matches = |a: &Account| {
+            email.is_some_and(|e| !e.trim().is_empty() && a.author_email.trim().eq_ignore_ascii_case(e.trim()))
+        };
+        let remote_hosts: Vec<String> = remote_urls.iter().filter_map(|u| host_of_url(u)).collect();
+        if remote_hosts.is_empty() {
+            let accounts = self.accounts()?;
+            let by_email = accounts.iter().find(|a| email_matches(a)).cloned();
+            return Ok(by_email.or_else(|| accounts.into_iter().find(|a| Some(a.id.as_str()) == fallback_id)));
+        }
+
+        let candidates = self.matching_accounts(remote_urls)?;
+        let owners: Vec<String> = remote_urls.iter().filter_map(|u| owner_of_url(u)).collect();
+        let pick = candidates
+            .iter()
+            .find(|a| owners.iter().any(|o| o.eq_ignore_ascii_case(a.username.trim())))
+            .or_else(|| candidates.iter().find(|a| email_matches(a)))
+            .or_else(|| candidates.iter().find(|a| Some(a.id.as_str()) == default_id))
+            .or_else(|| if candidates.len() == 1 { candidates.first() } else { None });
+        Ok(pick.cloned())
     }
 }

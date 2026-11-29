@@ -40,7 +40,7 @@ pub enum PollResult {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
-        .user_agent("Werk")
+        .user_agent("werk")
         // GitHub answers OAuth errors with 4xx + JSON body; we want to read it.
         .http_status_as_error(false)
         .build()

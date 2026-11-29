@@ -341,9 +341,9 @@
         {#if account}
           <p class="dim small">Commits use <b>{account.authorName || "?"}</b> &lt;{account.authorEmail || "?"}&gt;. Fetch and push use this account's login.</p>
           {#if !CAN_CREATE.has(account.provider)}
-            <div class="note">Werk cannot create repositories on this server. Create the repository there and add it as a remote afterwards.</div>
+            <div class="note">werk. cannot create repositories on this server. Create the repository there and add it as a remote afterwards.</div>
           {:else if !account.hasToken}
-            <div class="note">This account has no token stored, so Werk cannot create repositories with it. Reconnect it under Settings › Git accounts.</div>
+            <div class="note">This account has no token stored, so werk. cannot create repositories with it. Reconnect it under Settings › Git accounts.</div>
           {:else}
             <label class="check">
               <input type="checkbox" bind:checked={hosted} />

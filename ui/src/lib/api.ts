@@ -140,6 +140,8 @@ export interface ProjectSettings {
   authorName: string | null;
   authorEmail: string | null;
   displayName: string | null;
+  /** System git defaults were chosen on purpose (derived from accountId on save). */
+  systemDefaults?: boolean;
 }
 
 export interface ProjectSettingsView {
@@ -215,10 +217,10 @@ export function tokenUrl(provider: Provider, host: string): string | null {
   switch (provider) {
     case "github":
       return h === "github.com"
-        ? "https://github.com/settings/tokens/new?description=Werk&scopes=repo,read:user,user:email"
-        : `https://${h}/settings/tokens/new?description=Werk&scopes=repo,read:user,user:email`;
+        ? "https://github.com/settings/tokens/new?description=werk.&scopes=repo,read:user,user:email"
+        : `https://${h}/settings/tokens/new?description=werk.&scopes=repo,read:user,user:email`;
     case "gitlab":
-      return `https://${h}/-/user_settings/personal_access_tokens?name=Werk&scopes=read_api,read_user,read_repository,write_repository`;
+      return `https://${h}/-/user_settings/personal_access_tokens?name=werk.&scopes=read_api,read_user,read_repository,write_repository`;
     case "gitea":
       return `https://${h}/user/settings/applications`;
     case "bitbucket":

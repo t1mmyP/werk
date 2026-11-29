@@ -42,7 +42,7 @@ pub struct Program {
     #[serde(default)]
     pub lockable_patterns: Vec<String>,
     /// True if the user changed the git defaults (otherwise built-in defaults apply
-    /// and improve with Werk updates).
+    /// and improve with werk. updates).
     #[serde(default)]
     pub customized: bool,
 }
@@ -94,7 +94,7 @@ pub struct Template {
     /// Use Git LFS for this template's projects.
     #[serde(default = "yes")]
     pub use_lfs: bool,
-    /// Shipped with Werk (read-only; duplicate to change). Not persisted.
+    /// Shipped with werk. (read-only; duplicate to change). Not persisted.
     #[serde(default, skip_deserializing)]
     pub builtin: bool,
 }

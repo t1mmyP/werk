@@ -1,6 +1,6 @@
 [package]
 name = "werk-project"
-description = "Werk project metadata (.werk/project.toml), engine detection and project icons"
+description = "werk. project metadata (.werk/project.toml), engine detection and project icons"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

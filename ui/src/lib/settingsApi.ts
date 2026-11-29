@@ -105,7 +105,7 @@ export const PROGRAM_INFO: Record<EngineKind, { label: string; hint: string; exe
   generic: { label: "No engine", hint: "Git defaults for projects without an engine (art libraries, tools, docs).", exe: "" },
 };
 
-/** Providers Werk can create repositories on / invite people for. */
+/** Providers werk. can create repositories on / invite people for. */
 export const CAN_CREATE = new Set(["github", "gitlab", "gitea", "bitbucket"]);
 export const CAN_INVITE = new Set(["github", "gitlab", "gitea"]);
 

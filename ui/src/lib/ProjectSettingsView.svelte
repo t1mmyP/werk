@@ -191,7 +191,7 @@
           for everyone working on it.
           {#if engineLabel(detected)}Detected: <b>{engineLabel(detected)}</b>.{/if}
         </p>
-        <button class="primary" disabled={busy} onclick={setUp}>Set up Werk project</button>
+        <button class="primary" disabled={busy} onclick={setUp}>Set up werk. project</button>
       {:else}
         <p class="dim small">Saved in <code>.werk/project.toml</code> — commit it so your team sees the same.</p>
         <div class="project">

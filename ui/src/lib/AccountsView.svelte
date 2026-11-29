@@ -346,7 +346,7 @@
 
       {#if message}<div class="msg" class:ok={message.ok}>{message.text}</div>{/if}
       {#if mode}
-        <p class="dim small foot">Tokens are stored in your operating system's keychain, never in Werk's settings files.</p>
+        <p class="dim small foot">Tokens are stored in your operating system's keychain, never in werk's settings files.</p>
       {/if}
     </div>
   </div>

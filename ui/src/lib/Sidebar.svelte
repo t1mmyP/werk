@@ -1,16 +1,19 @@
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, errorText, type BranchInfo, type RepoInfo } from "./api";
+  import ProjectIcon from "./ProjectIcon.svelte";
 
   let {
     info,
     displayName = null,
+    projectIcon = null,
     branches,
     onChanged,
     onError,
   }: {
     info: RepoInfo;
     displayName?: string | null;
+    projectIcon?: string | null;
     branches: BranchInfo[];
     onChanged: () => Promise<void>;
     onError: (msg: string) => void;
@@ -65,8 +68,11 @@
 
 <aside>
   <div class="repo">
-    <div class="name">{displayName || info.name}</div>
-    <div class="dim small" title={info.path}>{info.path}</div>
+    <ProjectIcon src={projectIcon} name={displayName || info.name} colorKey={info.path} size={32} />
+    <div class="repo-text">
+      <div class="name">{displayName || info.name}</div>
+      <div class="dim small path" title={info.path}>{info.path}</div>
+    </div>
   </div>
 
   <div class="pane-title">
@@ -127,8 +133,19 @@
     user-select: none;
   }
   .repo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     padding: 12px 10px 8px;
     border-bottom: 1px solid var(--border);
+  }
+  .repo-text {
+    min-width: 0;
+  }
+  .path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .name {
     font-weight: 700;

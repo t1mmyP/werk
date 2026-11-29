@@ -27,7 +27,7 @@ pub async fn open_settings(app: AppHandle, section: Option<String>) -> CmdResult
         SETTINGS_WINDOW,
         WebviewUrl::App(format!("settings.html#{section}").into()),
     )
-    .title("Werk – Settings")
+    .title("werk. – Settings")
     .inner_size(1040.0, 720.0)
     .min_inner_size(780.0, 520.0);
     if let Some(main) = app.get_webview_window("main") {

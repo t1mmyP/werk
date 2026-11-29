@@ -86,24 +86,66 @@ async fn environment() -> Environment {
     .unwrap_or(Environment { git_version: None, lfs_version: None })
 }
 
-#[tauri::command]
-async fn open_repo(state: State<'_, AppState>, path: String) -> CmdResult<RepoInfo> {
-    let info = tauri::async_runtime::spawn_blocking(move || Repo::open(&path)?.info())
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+/// Assigns an account to a repository that has none yet (cloned outside werk.,
+/// created via "Create repository", moved folder), so it does not silently
+/// fall back to the system git identity. `is_new`: the repository was just
+/// created, so the default account applies even without a matching remote.
+fn assign_account_if_missing(
+    store: &Store,
+    defaults: &werk_settings::SettingsStore,
+    repo: &Repo,
+    is_new: bool,
+) -> CmdResult<()> {
+    let mut settings = store.project(repo.workdir()).map_err(err)?;
+    if settings.account_id.is_some() || settings.system_defaults {
+        return Ok(());
+    }
+    let urls: Vec<String> = repo.remote_urls().map_err(err)?.into_iter().map(|(_, url)| url).collect();
+    let cli = repo.cli();
+    let default_id = defaults.defaults().ok().and_then(|d| d.default_account_id);
+    let fallback = if is_new { default_id.as_deref() } else { None };
+    let email = cli.config_get("user.email");
+    let Some(account) = store
+        .guess_account(&urls, email.as_deref(), default_id.as_deref(), fallback)
+        .map_err(err)?
+    else {
+        return Ok(());
+    };
+    // Commit identity: fill in only what the repository does not set itself.
+    let local = |key: &str| cli.run(&["config", "--local", "--get", key]).ok().filter(|s| !s.trim().is_empty());
+    for (key, value) in [("user.name", &account.author_name), ("user.email", &account.author_email)] {
+        if local(key).is_none() && !value.trim().is_empty() {
+            cli.config_set_local(key, Some(value.trim())).map_err(err)?;
+        }
+    }
+    settings.account_id = Some(account.id);
+    store.save_project(repo.workdir(), &settings).map_err(err)
+}
+
+async fn activate_repo(state: State<'_, AppState>, path: String, init: bool) -> CmdResult<RepoInfo> {
+    let store = state.store.clone();
+    let defaults = state.settings.clone();
+    let info = blocking(move || {
+        let repo = if init { Repo::init(&path) } else { Repo::open(&path) }.map_err(err)?;
+        // Never block opening the repository on the account guess.
+        if let Err(e) = assign_account_if_missing(&store, &defaults, &repo, init) {
+            eprintln!("could not assign an account to {}: {e}", repo.workdir().display());
+        }
+        repo.info().map_err(err)
+    })
+    .await?;
     *state.repo_path.lock().unwrap() = Some(PathBuf::from(&info.path));
     Ok(info)
 }
 
 #[tauri::command]
+async fn open_repo(state: State<'_, AppState>, path: String) -> CmdResult<RepoInfo> {
+    activate_repo(state, path, false).await
+}
+
+#[tauri::command]
 async fn init_repo(state: State<'_, AppState>, path: String) -> CmdResult<RepoInfo> {
-    let info = tauri::async_runtime::spawn_blocking(move || Repo::init(&path)?.info())
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    *state.repo_path.lock().unwrap() = Some(PathBuf::from(&info.path));
-    Ok(info)
+    activate_repo(state, path, true).await
 }
 
 #[tauri::command]
@@ -411,7 +453,7 @@ async fn project_settings(state: State<'_, AppState>) -> CmdResult<ProjectSettin
 }
 
 /// Saves the settings and writes the resulting commit identity into the repo's
-/// local git config, so commits made outside Werk (terminal, engine plugins)
+/// local git config, so commits made outside werk. (terminal, engine plugins)
 /// use the same identity.
 #[tauri::command]
 async fn save_project_settings(
@@ -422,8 +464,11 @@ async fn save_project_settings(
     let store = state.store.clone();
     blocking(move || {
         let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let account_id = clean(settings.account_id);
         let settings = ProjectSettings {
-            account_id: clean(settings.account_id),
+            // Saving without an account is a deliberate choice: stop auto-assigning.
+            system_defaults: account_id.is_none(),
+            account_id,
             author_name: clean(settings.author_name),
             author_email: clean(settings.author_email),
             display_name: clean(settings.display_name),
@@ -519,5 +564,5 @@ pub fn run() {
             new_project::create_project,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Werk");
+        .expect("error while running werk.");
 }

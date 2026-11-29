@@ -96,7 +96,7 @@
   }
 
   async function reset() {
-    const ok = await ask(`Reset the git defaults of ${PROGRAM_INFO[selected].label} to Werk's built-in values?`, {
+    const ok = await ask(`Reset the git defaults of ${PROGRAM_INFO[selected].label} to werk's built-in values?`, {
       title: "Reset git defaults",
       kind: "warning",
     });
@@ -171,7 +171,7 @@
           <p class="hint dim">
             Every new {PROGRAM_INFO[program.kind].label} project gets this <code>.gitignore</code> and these
             <code>.gitattributes</code>. Templates can add more.
-            {#if !program.customized}These are Werk's built-in defaults.{/if}
+            {#if !program.customized}These are werk's built-in defaults.{/if}
           </p>
           <label class="field">.gitignore
             <textarea rows="12" bind:value={ignore} oninput={() => (dirty = true)} spellcheck="false"></textarea>
