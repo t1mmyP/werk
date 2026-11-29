@@ -56,6 +56,9 @@
   let targetProblem = $state<string | null>(null);
   // Step 3
   let accountId = $state<string | null>(null);
+  // Until the user picks an account by hand, follow the default account so a
+  // star set in the settings window updates this dialog even while it is open.
+  let accountTouched = $state(false);
   let hosted = $state(true);
   let namespaces = $state<Namespace[]>([]);
   let namespacesError = $state<string | null>(null);
@@ -116,7 +119,6 @@
       const d = defaults!;
       parentDir = d.projectsDir ?? "";
       isPrivate = d.privateRepos;
-      accountId = accounts.some((a) => a.id === d.defaultAccountId) ? d.defaultAccountId : null;
       pickTemplate(templates.find((t) => t.id === d.lastTemplateId) ?? templates[0]);
     } catch (e) {
       loadError = errorText(e);
@@ -131,6 +133,11 @@
       api.listAccounts(),
       settingsApi.defaults(),
     ]);
+    // Preselect the default account (mount and later settings changes) until the
+    // user overrides it; an unknown id falls back to "no account".
+    if (!accountTouched) {
+      accountId = accounts.some((a) => a.id === defaults!.defaultAccountId) ? defaults!.defaultAccountId : null;
+    }
   }
 
   function pickTemplate(t: Template | undefined) {
@@ -321,7 +328,7 @@
       {:else if stage === "hosting"}
         <label class="field">Git account
           <div class="row">
-            <select class="grow" bind:value={accountId}>
+            <select class="grow" bind:value={accountId} onchange={() => (accountTouched = true)}>
               <option value={null}>None (local project with your system git identity)</option>
               {#each accounts as a (a.id)}
                 <option value={a.id}>{a.label} — {a.username} @ {a.host}{a.hasToken ? "" : " (not connected)"}</option>

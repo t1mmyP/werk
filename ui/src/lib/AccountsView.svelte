@@ -14,6 +14,7 @@
   } from "./api";
   import GitHubLogin from "./GitHubLogin.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
+  import { settingsApi } from "./settingsApi";
 
   // Without `onClose` the view is embedded (settings window) and shows no back header.
   let { onClose, onChanged }: { onClose?: () => void; onChanged?: () => void } = $props();
@@ -21,6 +22,8 @@
   type Mode = { kind: "pick" } | { kind: "new"; entry: ProviderEntry } | { kind: "edit"; account: Account };
 
   let accounts = $state<Account[]>([]);
+  // The account preselected for new projects (defaults.defaultAccountId).
+  let defaultAccountId = $state<string | null>(null);
   let mode = $state<Mode | null>(null);
   // Connection form (new account or reconnect).
   let host = $state("");
@@ -36,7 +39,23 @@
 
   async function load() {
     try {
-      accounts = await api.listAccounts();
+      [accounts, defaultAccountId] = await Promise.all([
+        api.listAccounts(),
+        settingsApi.defaults().then((d) => d.defaultAccountId),
+      ]);
+    } catch (e) {
+      message = { ok: false, text: errorText(e) };
+    }
+  }
+
+  /** Star in the list: make this account the default for new projects (click again to clear). */
+  async function toggleDefault(a: Account) {
+    const next = defaultAccountId === a.id ? null : a.id;
+    try {
+      const d = await settingsApi.defaults();
+      await settingsApi.saveDefaults({ ...d, defaultAccountId: next });
+      defaultAccountId = next;
+      onChanged?.();
     } catch (e) {
       message = { ok: false, text: errorText(e) };
     }
@@ -144,6 +163,11 @@
     if (!ok) return;
     try {
       await api.deleteAccount(edit.id);
+      if (defaultAccountId === edit.id) {
+        const d = await settingsApi.defaults();
+        await settingsApi.saveDefaults({ ...d, defaultAccountId: null });
+        defaultAccountId = null;
+      }
       mode = null;
       edit = null;
       await load();
@@ -210,14 +234,19 @@
   <div class="content">
     <div class="list">
       {#each accounts as a (a.id)}
-        <button class="item" class:active={mode?.kind === "edit" && mode.account.id === a.id} onclick={() => openAccount(a)}>
-          <ProviderIcon name={entryOf(a).icons[0]} size={20} />
-          <span class="item-text">
-            <span class="label">{a.label}</span>
-            <span class="dim small">{a.username || "—"} @ {a.host}</span>
-            {#if !a.hasToken && !a.sshKeyPath}<span class="warn small">not connected</span>{/if}
-          </span>
-        </button>
+        <div class="item-row" class:active={mode?.kind === "edit" && mode.account.id === a.id}>
+          <button class="star" class:on={defaultAccountId === a.id} onclick={() => toggleDefault(a)}
+            title={defaultAccountId === a.id ? "Default account for new projects — click to clear" : "Make default for new projects"}
+            aria-pressed={defaultAccountId === a.id}>{defaultAccountId === a.id ? "★" : "☆"}</button>
+          <button class="item" onclick={() => openAccount(a)}>
+            <ProviderIcon name={entryOf(a).icons[0]} size={20} />
+            <span class="item-text">
+              <span class="label">{a.label}</span>
+              <span class="dim small">{a.username || "—"} @ {a.host}</span>
+              {#if !a.hasToken && !a.sshKeyPath}<span class="warn small">not connected</span>{/if}
+            </span>
+          </button>
+        </div>
       {:else}
         <p class="dim empty">No accounts yet. Add one per login you use, e.g. a private GitHub and a work GitLab.</p>
       {/each}
@@ -360,7 +389,22 @@
     gap: 4px;
     overflow: auto;
   }
+  .item-row {
+    display: flex;
+    align-items: center;
+    border: 1px solid transparent;
+    border-radius: 6px;
+  }
+  .item-row:hover,
+  .item-row.active {
+    background: var(--bg-3);
+  }
+  .item-row.active {
+    border-color: var(--accent);
+  }
   .item {
+    flex: 1;
+    min-width: 0;
     text-align: left;
     display: flex;
     align-items: center;
@@ -369,12 +413,21 @@
     border-color: transparent;
     padding: 8px 10px;
   }
-  .item:hover,
-  .item.active {
-    background: var(--bg-3);
+  .star {
+    flex: none;
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-dim);
+    font-size: 15px;
+    line-height: 1;
+    padding: 6px 4px 6px 8px;
   }
-  .item.active {
-    border-color: var(--accent);
+  .star:hover:not(:disabled) {
+    color: var(--text);
+    border-color: transparent;
+  }
+  .star.on {
+    color: var(--modified);
   }
   .label {
     font-weight: 600;
