@@ -1,7 +1,10 @@
 <script lang="ts">
+  import "@fontsource/bitcount-single/latin-500.css";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import AccountsView from "../lib/AccountsView.svelte";
+  import WindowControls from "../lib/WindowControls.svelte";
+  import { dragRegion, isMac } from "../lib/window";
   import { announceSettingsChanged, type SettingsSection } from "../lib/settingsApi";
   import GeneralPane from "./GeneralPane.svelte";
   import ProgramsPane from "./ProgramsPane.svelte";
@@ -37,6 +40,12 @@
   });
 </script>
 
+<header class="titlebar" class:mac={isMac} use:dragRegion>
+  <span class="wordmark">werk.</span>
+  <span class="dim">Settings</span>
+  <span class="spacer"></span>
+  <WindowControls />
+</header>
 <div class="window">
   <nav>
     <div class="title">Settings</div>
@@ -64,8 +73,34 @@
 </div>
 
 <style>
+  .titlebar {
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 14px;
+    background: var(--bg-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    user-select: none;
+  }
+  .titlebar.mac {
+    padding-left: 80px;
+  }
+  .wordmark {
+    font-family: "Bitcount Single", var(--mono);
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 1;
+    color: #fff;
+    text-shadow: 0 0 12px rgba(255, 255, 255, 0.25);
+  }
+  .spacer {
+    flex: 1;
+    align-self: stretch;
+  }
   .window {
-    height: 100%;
+    height: calc(100% - 36px);
     display: flex;
   }
   nav {

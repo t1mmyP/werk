@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, errorText, type BranchInfo, type RepoInfo } from "./api";
+  import EnginePanel from "./EnginePanel.svelte";
   import ProjectIcon from "./ProjectIcon.svelte";
 
   let {
@@ -10,6 +11,7 @@
     branches,
     onChanged,
     onError,
+    onManagePrograms,
   }: {
     info: RepoInfo;
     displayName?: string | null;
@@ -17,6 +19,7 @@
     branches: BranchInfo[];
     onChanged: () => Promise<void>;
     onError: (msg: string) => void;
+    onManagePrograms: () => void;
   } = $props();
 
   let newBranch = $state("");
@@ -75,6 +78,7 @@
     </div>
   </div>
 
+  <div class="scroll">
   <div class="pane-title">
     Branches
     <span class="spacer"></span>
@@ -121,6 +125,9 @@
   {#if info.state}
     <div class="warn">{info.state} in progress</div>
   {/if}
+  </div>
+
+  <EnginePanel path={info.path} {onError} {onManagePrograms} />
 </aside>
 
 <style>
@@ -129,8 +136,15 @@
     flex: none;
     background: var(--bg-2);
     border-right: 1px solid var(--border);
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
     user-select: none;
+  }
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
   }
   .repo {
     display: flex;

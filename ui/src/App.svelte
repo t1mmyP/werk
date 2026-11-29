@@ -17,9 +17,13 @@
   import HistoryView from "./lib/HistoryView.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import ProjectSettingsView from "./lib/ProjectSettingsView.svelte";
+  import Icon from "./lib/Icon.svelte";
   import ProviderIcon from "./lib/ProviderIcon.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
+  import Tabs from "./lib/Tabs.svelte";
+  import WindowControls from "./lib/WindowControls.svelte";
+  import { dragRegion, isMac } from "./lib/window";
   import { onSettingsChanged, settingsApi, type SettingsSection } from "./lib/settingsApi";
 
   const RECENT_KEY = "werk.recentRepos";
@@ -70,6 +74,14 @@
     api.environment().then((e) => (env = e));
     const onFocus = () => info && refresh();
     window.addEventListener("focus", onFocus);
+    // F5 re-reads the repository (the WebView would otherwise reload the page).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F5") {
+        e.preventDefault();
+        if (info) refresh();
+      }
+    };
+    window.addEventListener("keydown", onKey);
     // Accounts edited in the settings window change the header chip.
     const unSettings = onSettingsChanged((what) => what === "accounts" && info && loadProjectMeta());
     // From the clone window: list a finished clone, open it on request.
@@ -77,6 +89,7 @@
     const unOpen = onOpenProject((path) => openPath(path));
     return () => {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("keydown", onKey);
       unSettings.then((f) => f());
       unCloned.then((f) => f());
       unOpen.then((f) => f());
@@ -197,39 +210,73 @@
   />
 {:else}
   <div class="shell">
-    <header>
-      <button class="ghost" onclick={closeRepo} title="Close repository">←</button>
-      <div class="tabs">
-        <button class:active={tab === "history"} onclick={() => (tab = "history")}>History</button>
-        <button class:active={tab === "changes"} onclick={() => (tab = "changes")}>
-          Changes{#if changeCount}<span class="count">{changeCount}</span>{/if}
-        </button>
-        <button class:active={tab === "settings"} onclick={() => (tab = "settings")}>Project settings</button>
-      </div>
+    <header use:dragRegion class:mac={isMac}>
+      <button class="home" onclick={closeRepo} title="Home – all projects" aria-label="Home">
+        <Icon name="home" size={17} />
+      </button>
+      <span class="divider"></span>
+      <Tabs
+        tabs={[
+          { id: "history", label: "History", icon: "history" },
+          { id: "changes", label: "Changes", icon: "changes", count: changeCount },
+          { id: "settings", label: "Project settings", icon: "sliders" },
+        ]}
+        active={tab}
+        onSelect={(t) => (tab = t)}
+      />
       <span class="spacer"></span>
       <button class="ghost chip" title="Git account for this project" onclick={() => (tab = "settings")}>
         <ProviderIcon name={projectAccount ? entryOf(projectAccount).icons[0] : "git"} size={14} />
         {projectAccount ? projectAccount.label : "System git account"}
       </button>
-      <span class="branch dim">
-        {info.headBranch ?? "detached"}
-        {#if current?.upstream}→ {current.upstream}{/if}
+      <span class="branch" title={current?.upstream ? `Tracks ${current.upstream}` : "No upstream branch"}>
+        <Icon name="branch" size={14} />
+        <span class="mono">{info.headBranch ?? "detached"}</span>
       </span>
-      <button disabled={!!busy || !info.remotes.length} onclick={() => network("Fetch", api.fetch)}>
-        {busy === "Fetch" ? "Fetching…" : "Fetch"}
+      <div class="sync btn-group" role="group" aria-label="Sync with remote">
+        <button
+          title="Fetch – download what changed on the remote, without touching your files"
+          disabled={!!busy || !info.remotes.length}
+          onclick={() => network("Fetch", api.fetch)}
+        >
+          <span class="ico" class:spin={busy === "Fetch"}><Icon name="fetch" size={15} /></span>
+          Fetch
+        </button>
+        <button
+          title={current?.behind ? `Pull ${current.behind} commit(s) into your branch` : "Pull – bring remote commits into your branch"}
+          disabled={!!busy || !current?.upstream}
+          onclick={() => network("Pull", api.pull)}
+        >
+          <span class="ico" class:bob-down={busy === "Pull"}><Icon name="pull" size={15} /></span>
+          Pull
+          {#if current?.behind}<span class="badge">{current.behind}</span>{/if}
+        </button>
+        <button
+          title={current?.ahead ? `Push ${current.ahead} commit(s) to the remote` : "Push – upload your commits"}
+          disabled={!!busy || !info.remotes.length || info.isUnborn}
+          onclick={() => network("Push", api.push)}
+        >
+          <span class="ico" class:bob-up={busy === "Push"}><Icon name="push" size={15} /></span>
+          Push
+          {#if current?.ahead}<span class="badge strong">{current.ahead}</span>{/if}
+        </button>
+      </div>
+      <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => openSettings()}>
+        <Icon name="settings" size={19} />
       </button>
-      <button disabled={!!busy || !current?.upstream} onclick={() => network("Pull", api.pull)}>
-        {busy === "Pull" ? "Pulling…" : `Pull${current?.behind ? ` ↓${current.behind}` : ""}`}
-      </button>
-      <button disabled={!!busy || !info.remotes.length || info.isUnborn} onclick={() => network("Push", api.push)}>
-        {busy === "Push" ? "Pushing…" : `Push${current?.ahead ? ` ↑${current.ahead}` : ""}`}
-      </button>
-      <button class="ghost" title="Refresh" onclick={refresh}>⟳</button>
-      <button class="ghost" title="Settings" onclick={() => openSettings()}>⚙</button>
+      <WindowControls />
     </header>
 
     <div class="body">
-      <Sidebar {info} {displayName} {projectIcon} {branches} onChanged={refresh} onError={showError} />
+      <Sidebar
+        {info}
+        {displayName}
+        {projectIcon}
+        {branches}
+        onChanged={refresh}
+        onError={showError}
+        onManagePrograms={() => openSettings("programs")}
+      />
       <main>
         {#if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
@@ -266,39 +313,58 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 10px;
+    height: 46px;
+    flex: none;
+    padding-left: 8px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-2);
+    user-select: none;
   }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    margin-left: 8px;
+  header.mac {
+    padding-left: 80px;
+    padding-right: 10px;
   }
-  .tabs button {
-    background: transparent;
-    border-color: transparent;
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .tabs button.active {
-    background: var(--bg-3);
-    border-color: var(--border);
-  }
-  .count {
-    background: var(--accent);
-    color: var(--accent-fg);
-    font-weight: 600;
+  .home {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    padding: 0;
     border-radius: 8px;
-    padding: 0 6px;
-    font-size: 11px;
+    background: var(--bg-3);
+    border-color: #2e2e35;
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transition: background 0.12s, color 0.12s;
+  }
+  .home:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+  .divider {
+    width: 1px;
+    height: 22px;
+    margin: 0 4px;
+    background: var(--border);
   }
   .spacer {
     flex: 1;
+    align-self: stretch;
   }
   .branch {
-    margin-right: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-dim);
+    max-width: 220px;
+  }
+  .branch .mono {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
   }
   .chip {
     display: flex;
@@ -309,6 +375,70 @@
     border-radius: 12px;
     padding: 2px 10px;
     color: var(--text-dim);
+  }
+  .sync {
+    margin-left: 4px;
+  }
+  .badge {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    font-size: 11px;
+    line-height: 17px;
+    text-align: center;
+    font-weight: 700;
+    background: var(--border);
+    color: var(--text);
+  }
+  .badge.strong {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .spin {
+    animation: spin 0.9s linear infinite;
+  }
+  .bob-down {
+    animation: bob-down 0.9s ease-in-out infinite;
+  }
+  .bob-up {
+    animation: bob-up 0.9s ease-in-out infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes bob-down {
+    50% {
+      transform: translateY(2px);
+    }
+  }
+  @keyframes bob-up {
+    50% {
+      transform: translateY(-2px);
+    }
+  }
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    margin-left: 2px;
+    border-color: transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: var(--bg-3);
+    border-color: var(--border);
+  }
+  .icon-btn :global(svg) {
+    transition: transform 0.3s ease;
+  }
+  .icon-btn:hover :global(svg) {
+    transform: rotate(60deg);
   }
   .body {
     flex: 1;

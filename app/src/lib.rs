@@ -548,6 +548,8 @@ pub fn run() {
             project::setup_project,
             project::project_meta,
             project::save_project_meta,
+            project::project_engine_status,
+            project::launch_project,
             settings::open_settings,
             settings::list_programs,
             settings::save_program,

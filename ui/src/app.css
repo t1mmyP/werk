@@ -68,6 +68,56 @@ button.ghost {
   border-color: transparent;
 }
 
+/* Joined buttons with icons (sync bar, start-screen actions). */
+.btn-group {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.btn-group > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.btn-group > button + button {
+  border-left: 1px solid var(--border);
+}
+.btn-group > button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.btn-group .ico {
+  display: grid;
+  color: var(--text-dim);
+}
+.btn-group > button:hover:not(:disabled) .ico {
+  color: var(--text);
+}
+/* The main action of a group: white, like .primary. */
+.btn-group > button.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.btn-group > button.primary .ico {
+  color: var(--accent-fg);
+}
+.btn-group > button.primary:hover:not(:disabled) {
+  background: #d9d9de;
+}
+.btn-group > button + button.primary {
+  border-left-color: var(--accent);
+}
+
 input,
 textarea {
   font: inherit;
