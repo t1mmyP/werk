@@ -239,3 +239,114 @@ fn store_icon(root: &Path, icon: &str) -> CmdResult<String> {
     std::fs::copy(path, &target).map_err(err)?;
     Ok(format!("{}/icon.{ext}", werk_project::DIR))
 }
+
+// ---- engine of the open project ---------------------------------------------
+
+/// How the program the project is made with is installed on this machine.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallState {
+    /// The exact version (or, when the project names none, any version).
+    Installed,
+    /// An installation whose version could not be read; it may be the right one.
+    Unknown,
+    /// Only other versions are installed.
+    Mismatch,
+    /// Not installed at all.
+    Missing,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    /// `None` for projects without an engine.
+    engine: Option<EngineView>,
+    state: InstallState,
+    /// Installation "Open project" uses (`None` when only other versions exist).
+    matched: Option<werk_settings::Installation>,
+    /// All installations of the program, newest first.
+    installations: Vec<werk_settings::Installation>,
+}
+
+fn project_engine(root: &Path) -> Option<Engine> {
+    let file = werk_project::load(root).ok().flatten();
+    file.and_then(|f| f.engine).or_else(|| werk_project::detect(root)).filter(|e| e.kind != EngineKind::Generic)
+}
+
+fn engine_status(settings: &werk_settings::SettingsStore, root: &Path) -> CmdResult<EngineStatus> {
+    let Some(engine) = project_engine(root) else {
+        return Ok(EngineStatus { engine: None, state: InstallState::Missing, matched: None, installations: vec![] });
+    };
+    let program = settings.program(engine.kind, true).map_err(err)?;
+    let installs: Vec<_> = program.installations.into_iter().filter(|i| Path::new(&i.path).exists()).collect();
+    let preferred = |list: &[werk_settings::Installation]| {
+        program
+            .default_installation
+            .as_ref()
+            .and_then(|id| list.iter().find(|i| &i.id == id))
+            .or_else(|| list.first())
+            .cloned()
+    };
+    let (state, matched) = match engine.version.as_deref() {
+        _ if installs.is_empty() => (InstallState::Missing, None),
+        None => (InstallState::Installed, preferred(&installs)),
+        Some(want) => {
+            if let Some(i) = installs.iter().find(|i| i.version.as_deref() == Some(want)) {
+                (InstallState::Installed, Some(i.clone()))
+            } else if let Some(i) = installs.iter().find(|i| i.version.is_none()) {
+                (InstallState::Unknown, Some(i.clone()))
+            } else {
+                (InstallState::Mismatch, None)
+            }
+        }
+    };
+    Ok(EngineStatus { engine: Some(engine.into()), state, matched, installations: installs })
+}
+
+/// Engine of the open project and whether it is installed (sidebar panel).
+#[tauri::command]
+pub async fn project_engine_status(state: State<'_, AppState>) -> CmdResult<EngineStatus> {
+    let root = current_repo(&state)?;
+    let settings = state.settings.clone();
+    blocking(move || engine_status(&settings, &root)).await
+}
+
+/// Opens the project in its engine. `installation_id` picks another installed
+/// version than the matching one.
+#[tauri::command]
+pub async fn launch_project(state: State<'_, AppState>, installation_id: Option<String>) -> CmdResult<()> {
+    let root = current_repo(&state)?;
+    let settings = state.settings.clone();
+    blocking(move || {
+        let status = engine_status(&settings, &root)?;
+        let engine = status.engine.ok_or("This project has no engine to open it with.")?;
+        let install = match installation_id {
+            Some(id) => status.installations.into_iter().find(|i| i.id == id),
+            None => status.matched,
+        }
+        .ok_or("No matching installation – add it under Settings → Programs.")?;
+
+        let target = engine.project_file.as_deref().map(|f| root.join(f)).unwrap_or_else(|| root.clone());
+        let folder = if target.is_file() { target.parent().unwrap_or(&root).to_path_buf() } else { target.clone() };
+        let args: Vec<std::ffi::OsString> = match engine.kind {
+            EngineKind::Unity => vec!["-projectPath".into(), folder.clone().into()],
+            EngineKind::Godot => vec!["--editor".into(), "--path".into(), folder.clone().into()],
+            // .uproject / .toe are opened by passing the file.
+            _ => vec![target.into()],
+        };
+        let exe = Path::new(&install.path);
+        let mut cmd = if exe.extension().is_some_and(|e| e == "app") {
+            // macOS bundle: `open -na Foo.app --args …`
+            let mut c = std::process::Command::new("open");
+            c.arg("-na").arg(exe).arg("--args").args(&args);
+            c
+        } else {
+            let mut c = std::process::Command::new(exe);
+            c.args(&args);
+            c
+        };
+        cmd.current_dir(&folder).spawn().map_err(|e| format!("Could not start {}: {e}", install.path))?;
+        Ok(())
+    })
+    .await
+}

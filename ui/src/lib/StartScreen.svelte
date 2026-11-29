@@ -4,8 +4,12 @@
   import { onMount } from "svelte";
   import { api, engineLabel, errorText, type Environment, type ProjectOverview } from "./api";
   import EngineIcon from "./EngineIcon.svelte";
+  import Icon from "./Icon.svelte";
   import ProjectIcon from "./ProjectIcon.svelte";
   import RemoteRepos from "./RemoteRepos.svelte";
+  import Tabs from "./Tabs.svelte";
+  import WindowControls from "./WindowControls.svelte";
+  import { dragRegion, isMac } from "./window";
 
   let {
     recent,
@@ -97,27 +101,45 @@
 </script>
 
 <div class="start">
-  <header>
+  <header use:dragRegion class:mac={isMac}>
     <div class="brand">
       <span class="logo">werk.</span>
       <span class="dim tagline">Version management for interactive projects</span>
     </div>
     <span class="spacer"></span>
-    {#if onClone}<button onclick={onClone}>Clone…</button>{/if}
-    {#if onNewProject}<button onclick={onNewProject}>New project…</button>{/if}
-    <button class="primary" onclick={onPick}>Open project…</button>
+    <div class="btn-group" role="group" aria-label="Add a project">
+      {#if onClone}
+        <button onclick={onClone} title="Clone a repository from GitHub, GitLab, …">
+          <span class="ico"><Icon name="clone" size={15} /></span>Clone
+        </button>
+      {/if}
+      {#if onNewProject}
+        <button onclick={onNewProject} title="Create a new project from a template">
+          <span class="ico"><Icon name="plus" size={15} /></span>New project
+        </button>
+      {/if}
+      <button class="primary" onclick={onPick} title="Open a project folder on this computer">
+        <span class="ico"><Icon name="open" size={15} /></span>Open project
+      </button>
+    </div>
+    {#if onSettings}
+      <button class="icon-btn" title="Settings" aria-label="Settings" onclick={onSettings}>
+        <Icon name="settings" size={19} />
+      </button>
+    {/if}
+    <WindowControls />
   </header>
 
   <main>
     <div class="toolbar">
-      <div class="views" role="tablist">
-        <button role="tab" class:active={view === "local"} aria-selected={view === "local"} onclick={() => (view = "local")}>
-          Projects <span class="dim">{recent.length}</span>
-        </button>
-        <button role="tab" class:active={view === "remote"} aria-selected={view === "remote"} onclick={() => (view = "remote")}>
-          From accounts
-        </button>
-      </div>
+      <Tabs
+        tabs={[
+          { id: "local", label: "Projects", icon: "folder", count: recent.length },
+          { id: "remote", label: "From accounts", icon: "cloud" },
+        ]}
+        active={view}
+        onSelect={(v) => (view = v)}
+      />
       <span class="spacer"></span>
       {#if view === "remote" || recent.length > 4}
         <input
@@ -226,9 +248,21 @@
         <h2>No projects yet</h2>
         <p class="dim">Open an existing project, clone one or create a new one to get started.</p>
         <div class="empty-actions">
-          <button class="primary" onclick={onPick}>Open project…</button>
-          {#if onClone}<button onclick={onClone}>Clone…</button>{/if}
-          {#if onNewProject}<button onclick={onNewProject}>New project…</button>{/if}
+          <div class="btn-group" role="group" aria-label="Add a project">
+            {#if onClone}
+              <button onclick={onClone} title="Clone a repository from GitHub, GitLab, …">
+                <span class="ico"><Icon name="clone" size={15} /></span>Clone
+              </button>
+            {/if}
+            {#if onNewProject}
+              <button onclick={onNewProject} title="Create a new project from a template">
+                <span class="ico"><Icon name="plus" size={15} /></span>New project
+              </button>
+            {/if}
+            <button class="primary" onclick={onPick} title="Open a project folder on this computer">
+              <span class="ico"><Icon name="open" size={15} /></span>Open project
+            </button>
+          </div>
         </div>
       </div>
     {/if}
@@ -243,8 +277,6 @@
         {#if env.gitVersion}· {env.lfsVersion ? "Git LFS available" : "Git LFS not installed"}{/if}
       {/if}
     </span>
-    <span class="spacer"></span>
-    {#if onSettings}<button class="ghost settings" title="Settings" onclick={onSettings}>⚙</button>{/if}
   </footer>
 </div>
 
@@ -258,8 +290,37 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 14px 24px;
+    height: 56px;
+    flex: none;
+    padding-left: 24px;
     border-bottom: 1px solid var(--border);
+    user-select: none;
+  }
+  header.mac {
+    padding-left: 84px;
+    padding-right: 16px;
+  }
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    margin-left: 4px;
+    border-color: transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: var(--bg-3);
+    border-color: var(--border);
+  }
+  .icon-btn :global(svg) {
+    transition: transform 0.3s ease;
+  }
+  .icon-btn:hover :global(svg) {
+    transform: rotate(60deg);
   }
   .brand {
     display: flex;
@@ -289,38 +350,18 @@
   .toolbar {
     display: flex;
     align-items: center;
-    padding: 14px 24px 10px;
+    gap: 12px;
+    height: 46px;
+    padding: 0 24px 0 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-2);
   }
   h2 {
     margin: 0;
     font-size: 15px;
   }
-  .views {
-    display: flex;
-    gap: 18px;
-  }
-  .views button {
-    padding: 2px 0;
-    background: none;
-    border: none;
-    border-radius: 0;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--text-dim);
-    box-shadow: inset 0 -2px 0 transparent;
-  }
-  .views button:hover {
-    color: var(--text);
-  }
-  .views button.active {
-    color: var(--text);
-    box-shadow: inset 0 -2px 0 var(--accent);
-  }
   .search {
     width: 260px;
-  }
-  .list {
-    border-top: 1px solid var(--border);
   }
   .row {
     display: grid;
@@ -465,13 +506,9 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    min-height: 26px;
     padding: 4px 12px 4px 24px;
     font-size: 11px;
     border-top: 1px solid var(--border);
-  }
-  footer .settings {
-    padding: 2px 8px;
-    font-size: 24px;
-    line-height: 1;
   }
 </style>

@@ -30,6 +30,15 @@ pub async fn open_settings(app: AppHandle, section: Option<String>) -> CmdResult
     .title("werk. – Settings")
     .inner_size(1040.0, 720.0)
     .min_inner_size(780.0, 520.0);
+    // Own title bar (ui/src/lib/TitleBar.svelte); macOS keeps its traffic lights.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.decorations(false);
+    }
     if let Some(main) = app.get_webview_window("main") {
         builder = builder.parent(&main).map_err(err)?;
     }

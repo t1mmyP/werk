@@ -282,7 +282,17 @@ export const api = {
   setupProject: (path: string) => invoke<ProjectOverview>("setup_project", { path }),
   projectMeta: () => invoke<ProjectMetaView>("project_meta"),
   saveProjectMeta: (meta: ProjectMeta) => invoke<void>("save_project_meta", { meta }),
+  projectEngineStatus: () => invoke<EngineStatus>("project_engine_status"),
+  launchProject: (installationId: string | null) => invoke<void>("launch_project", { installationId }),
 };
+
+export interface EngineStatus {
+  engine: EngineInfo | null;
+  /** installed: right version · unknown: version unreadable · mismatch: only others · missing: none. */
+  state: "installed" | "unknown" | "mismatch" | "missing";
+  matched: { id: string; version: string | null; path: string; detected: boolean } | null;
+  installations: { id: string; version: string | null; path: string; detected: boolean }[];
+}
 
 // ---- project metadata (.werk/project.toml) ----
 
