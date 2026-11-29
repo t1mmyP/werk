@@ -1,6 +1,6 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api, entryOf, errorText, type Account } from "./api";
   import { ago, canBrowse, cloneApi, type RemoteRepo } from "./cloneApi";
   import ProviderIcon from "./ProviderIcon.svelte";
@@ -45,12 +45,21 @@
     }
   }
 
+  // Requests in flight, per account; not reactive on purpose.
+  const pending = new Set<string>();
+
   $effect(() => {
     const id = selected;
-    if (id && !repos[id] && !errors[id]) load(id);
+    if (!id || repos[id] || errors[id]) return;
+    // `load` reads and writes `errors`/`loading` synchronously; untracked, or
+    // those writes would re-run this effect and fire request after request
+    // (which GitHub answers with a 403 "secondary rate limit").
+    untrack(() => load(id));
   });
 
   async function load(id: string) {
+    if (pending.has(id)) return;
+    pending.add(id);
     loading = id;
     const { [id]: _, ...rest } = errors;
     errors = rest;
@@ -59,6 +68,7 @@
     } catch (e) {
       errors = { ...errors, [id]: errorText(e) };
     } finally {
+      pending.delete(id);
       if (loading === id) loading = null;
     }
   }
