@@ -4,6 +4,7 @@
   import { hasTextSource, previewKind } from "./preview/kinds";
   import ImagePreview from "./preview/ImagePreview.svelte";
   import ModelPreview from "./preview/ModelPreview.svelte";
+  import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
 
   let {
     file,
@@ -29,7 +30,8 @@
     const k = kind;
     bytes = null;
     bytesError = null;
-    if (!id || !f || !k) return;
+    // Unreal assets are read in the backend, not from raw bytes.
+    if (!id || !f || !k || k === "unreal") return;
     let stale = false;
     bytesLoading = true;
     api
@@ -69,7 +71,11 @@
         </div>
       {/if}
     </div>
-    {#if previewing}
+    {#if previewing && kind === "unreal"}
+      <div class="unreal">
+        <UnrealAssetView path={file.path} before={null} after={{ kind: "commit", id: commitId!, path: file.path }} />
+      </div>
+    {:else if previewing}
       {#if bytesError}
         <div class="empty dim">{bytesError}</div>
       {:else if bytesLoading || !bytes}
@@ -133,6 +139,14 @@
   }
   .small {
     font-size: 11px;
+  }
+  .unreal {
+    flex: 1;
+    min-height: 0;
+  }
+  /* The viewer's own header repeats the path shown above. */
+  .unreal :global(.asset > .header) {
+    display: none;
   }
   .note {
     padding: 6px 12px;

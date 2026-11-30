@@ -125,6 +125,48 @@ export interface FileContent {
   text: string | null;
 }
 
+/** Where one version of an Unreal asset is read from. */
+export type AssetSource =
+  | { kind: "working"; path: string; source: "head" | "index" | "workdir" }
+  | { kind: "commit"; id: string; path: string };
+
+export interface AssetObject {
+  /** Path below the package, e.g. `BP_Door:EventGraph.K2Node_CallFunction_3`. */
+  path: string;
+  class: string;
+}
+
+export interface AssetInfo {
+  assetClass: string | null;
+  assetName: string | null;
+  savedBy: string | null;
+  fileVersionUe4: number;
+  fileVersionUe5: number;
+  objects: AssetObject[];
+  references: string[];
+  warnings: string[];
+}
+
+export interface AssetSide {
+  info: AssetInfo | null;
+  /** Editor thumbnail as a data URL. */
+  thumbnail: string | null;
+  error: string | null;
+}
+
+export interface AssetChange {
+  path: string;
+  status: "added" | "removed" | "changed";
+  class: string | null;
+  oldClass: string | null;
+}
+
+export interface AssetCompare {
+  before: AssetSide | null;
+  after: AssetSide | null;
+  diff: { objects: AssetChange[]; references: AssetChange[] } | null;
+}
+
 export interface CommitDetails {
   commit: CommitInfo;
   files: ChangedFile[];
@@ -270,6 +312,9 @@ export const api = {
   /** A working-copy file as of the last commit, the index (staged) or on disk. */
   workingFileBytes: (path: string, source: "head" | "index" | "workdir") =>
     invoke<ArrayBuffer>("working_file_bytes", { path, source }),
+  /** Reads up to two versions of an Unreal asset; a null side did not exist. */
+  unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
+    invoke<AssetCompare>("unreal_asset", { before, after }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),

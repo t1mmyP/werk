@@ -15,6 +15,8 @@
   import GraphCell from "./GraphCell.svelte";
   import FileContentView from "./FileContentView.svelte";
   import FileTree from "./FileTree.svelte";
+  import { previewKind } from "./preview/kinds";
+  import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -120,6 +122,13 @@
       onError(errorText(e));
     }
   }
+
+  /** The selected changed file, when it is an Unreal asset (shown instead of the diff). */
+  const unrealFile = $derived(
+    selectedFile && previewKind(selectedFile) === "unreal"
+      ? (details?.files.find((f) => f.path === selectedFile) ?? null)
+      : null,
+  );
 
   async function selectFile(path: string) {
     if (!selectedId) return;
@@ -320,7 +329,15 @@
         </div>
         <div class="diff-pane">
           {#if mode === "changes"}
-            {#if details}
+            {#if details && unrealFile && selectedId}
+              <UnrealAssetView
+                path={unrealFile.path}
+                oldPath={unrealFile.oldPath}
+                kind={unrealFile.kind}
+                before={unrealFile.kind === "added" ? null : { kind: "commit", id: `${selectedId}^`, path: unrealFile.oldPath ?? unrealFile.path }}
+                after={unrealFile.kind === "deleted" ? null : { kind: "commit", id: selectedId, path: unrealFile.path }}
+              />
+            {:else if details}
               <DiffView {diff} loading={diffLoading} />
             {:else}
               <div class="dim empty">

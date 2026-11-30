@@ -9,6 +9,7 @@ mod new_project;
 mod project;
 mod settings;
 mod tracker;
+mod unreal;
 mod updater;
 
 use std::path::{Path, PathBuf};
@@ -615,6 +616,7 @@ pub fn run() {
             github_login_poll,
             project_settings,
             save_project_settings,
+            unreal::unreal_asset,
             home::project_readme,
             home::readme_image,
             home::repo_stats,

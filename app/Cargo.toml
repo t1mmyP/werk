@@ -22,6 +22,7 @@ werk-git.workspace = true
 werk-accounts.workspace = true
 werk-project.workspace = true
 werk-settings.workspace = true
+werk-uasset.workspace = true
 base64 = "0.22"
 tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
