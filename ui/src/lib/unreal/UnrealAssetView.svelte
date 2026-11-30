@@ -1,6 +1,17 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { api, KIND_LETTER, type AssetChange, type AssetCompare, type AssetSide, type AssetSource, type ChangeKind } from "../api";
+  import {
+    api,
+    KIND_LETTER,
+    type AssetChange,
+    type AssetCompare,
+    type AssetSide,
+    type AssetSource,
+    type ChangeKind,
+    type ObjectPropertyChanges,
+  } from "../api";
+  import ParamTable from "./ParamTable.svelte";
+  import { swatch } from "./values";
 
   // Shows an Unreal asset (.uasset/.umap): editor thumbnail, asset class and
   // the objects it contains. With two versions, what was added or removed.
@@ -61,6 +72,15 @@
   const current = $derived(data?.after?.info ?? data?.before?.info ?? null);
   const objectChanges = $derived(data?.diff?.objects ?? []);
   const referenceChanges = $derived(data?.diff?.references ?? []);
+  const propertyChanges = $derived(data?.diff?.properties ?? []);
+  const parameterRows = $derived(data?.diff?.parameters ?? []);
+  const parameterChanged = $derived(parameterRows.some((p) => p.status));
+  /** Objects that exist in both versions and whose values changed. */
+  const modifiedObjects = $derived(propertyChanges.filter((o) => !o.status));
+  /** Settings of objects that were added or removed. */
+  const addedRemovedObjects = $derived(propertyChanges.filter((o) => o.status));
+  /** The whole asset is new: every object is "added", so the list is just its content. */
+  const isNewAsset = $derived(!!data && !data.before && !!data.after);
   const warnings = $derived([
     ...new Set([...(data?.before?.info?.warnings ?? []), ...(data?.after?.info?.warnings ?? [])]),
   ]);
@@ -71,6 +91,13 @@
   );
 
   const SIGN: Record<AssetChange["status"], string> = { added: "+", removed: "−", changed: "~" };
+
+  /** Object path without the asset name in front: `EventGraph.K2Node_Event_0`. */
+  function shortPath(p: string): string {
+    const name = current?.assetName;
+    if (name && p.startsWith(name + ":")) return p.slice(name.length + 1);
+    return p;
+  }
 
   function version(side: AssetSide): string {
     const i = side.info!;
@@ -129,19 +156,44 @@
       {/if}
 
       {#if single}
+        {#if current?.materialParameters}
+          <ParamTable
+            single
+            rows={current.materialParameters.map((p) => ({ ...p, before: null, after: p.value, status: null }))}
+          />
+        {/if}
         {#if current}
           {@render objectList(`Objects`, allObjects.map((o) => ({ path: o.path, class: o.class, status: null })))}
           {@render referenceList(`References`, current.references.map((r) => ({ path: r, status: null })))}
         {/if}
       {:else if data.diff}
-        {#if !objectChanges.length && !referenceChanges.length}
+        {#if parameterRows.length}
+          <ParamTable rows={parameterRows} />
+        {/if}
+        {#if !objectChanges.length && !referenceChanges.length && !propertyChanges.length && !parameterChanged}
           <p class="hint dim">
-            No objects were added or removed — the changes are inside existing objects
-            (properties, node settings). A detailed view for those is planned.
+            No differences in objects or settings. The change is in data werk. cannot
+            read yet, such as Blueprint pins or mesh and texture data.
           </p>
         {/if}
+        {#if modifiedObjects.length}
+          <section>
+            <h4>Changed settings <span class="count">{modifiedObjects.length.toLocaleString()}</span></h4>
+            {#each modifiedObjects as o (o.path)}
+              {@render propertyTable(o)}
+            {/each}
+          </section>
+        {/if}
         {#if objectChanges.length}
-          {@render objectList("Changed objects", objectChanges)}
+          {@render objectList(isNewAsset ? "Objects" : "Changed objects", objectChanges)}
+        {/if}
+        {#if addedRemovedObjects.length}
+          <details class="more">
+            <summary>Settings of added and removed objects <span class="count">{addedRemovedObjects.length.toLocaleString()}</span></summary>
+            {#each addedRemovedObjects as o (o.path)}
+              {@render propertyTable(o)}
+            {/each}
+          </details>
         {/if}
         {#if referenceChanges.length}
           {@render referenceList("Changed references", referenceChanges)}
@@ -174,6 +226,36 @@
       {/each}
     </ul>
   </section>
+{/snippet}
+
+{#snippet propertyTable(o: ObjectPropertyChanges)}
+  <div class="props">
+    <div class="props-head {o.status ?? ''}">
+      {#if o.status}<span class="sign">{SIGN[o.status]}</span>{/if}
+      <span class="obj mono" title={o.path}>{shortPath(o.path)}</span>
+      <span class="cls dim mono">{o.class}</span>
+    </div>
+    <table class="mono">
+      <tbody>
+        {#each o.changes as c (c.name)}
+          <tr>
+            <td class="pname" title={c.name}>{c.name}</td>
+            <td class="before">{@render propValue(c.before)}</td>
+            <td class="after">{@render propValue(c.after)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/snippet}
+
+{#snippet propValue(v: string | null)}
+  {#if v === null}
+    <span class="dim">—</span>
+  {:else}
+    {@const color = swatch(v)}
+    {#if color}<span class="swatch" style="background: {color}"></span>{/if}<span class="pval">{v}</span>
+  {/if}
 {/snippet}
 
 {#snippet referenceList(title: string, rows: { path: string; status: AssetChange["status"] | null }[])}
@@ -360,6 +442,73 @@
     margin-left: auto;
     flex: none;
     padding-left: 12px;
+  }
+  .props {
+    margin: 4px 12px 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .props-head {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    padding: 4px 8px;
+    background: var(--bg-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .props-head.added .sign {
+    color: var(--added);
+  }
+  .props-head.removed .sign {
+    color: var(--deleted);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    table-layout: fixed;
+  }
+  td {
+    padding: 2px 8px;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  tr + tr td {
+    border-top: 1px solid var(--border);
+  }
+  .pname {
+    width: 34%;
+    color: var(--text-dim);
+  }
+  td.before {
+    background: var(--deleted-bg);
+  }
+  td.after {
+    background: var(--added-bg);
+  }
+  .swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    vertical-align: -1px;
+  }
+  .more {
+    padding: 4px 0 8px;
+  }
+  .more summary {
+    cursor: pointer;
+    padding: 4px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-dim);
   }
   .toggle {
     margin: 4px 12px 12px;

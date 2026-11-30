@@ -38,8 +38,11 @@ pub mod ue5 {
     pub const OPTIONAL_RESOURCES: i32 = 1003;
     pub const REMOVE_OBJECT_EXPORT_PACKAGE_GUID: i32 = 1005;
     pub const TRACK_OBJECT_EXPORT_IS_INHERITED: i32 = 1006;
+    pub const FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES: i32 = 1007;
     pub const ADD_SOFTOBJECTPATH_LIST: i32 = 1008;
     pub const SCRIPT_SERIALIZATION_OFFSET: i32 = 1010;
+    pub const PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION: i32 = 1011;
+    pub const PROPERTY_TAG_COMPLETE_TYPE_NAME: i32 = 1012;
     pub const METADATA_SERIALIZATION_OFFSET: i32 = 1014;
     pub const VERSE_CELLS: i32 = 1015;
     pub const PACKAGE_SAVED_HASH: i32 = 1016;
@@ -67,6 +70,9 @@ pub struct Summary {
     pub import_count: usize,
     pub import_offset: i32,
     pub thumbnail_offset: i32,
+    /// Soft object path list (UE5 1008+); soft references in properties index into it.
+    pub soft_paths_count: usize,
+    pub soft_paths_offset: i32,
     /// e.g. "5.3.2-29314046+++UE5+Release-5.3"; `None` for very old packages.
     pub saved_by: Option<String>,
 }
@@ -128,9 +134,8 @@ impl Summary {
         let flags = r.u32()?;
         let name_count = r.i32()?;
         let name_offset = r.i32()?;
-        if ue5 >= ue5::ADD_SOFTOBJECTPATH_LIST {
-            r.skip(8)?; // SoftObjectPathsCount, SoftObjectPathsOffset
-        }
+        let (soft_paths_count, soft_paths_offset) =
+            if ue5 >= ue5::ADD_SOFTOBJECTPATH_LIST { (r.i32()?, r.i32()?) } else { (0, 0) };
         if flags & PKG_FILTER_EDITOR_ONLY == 0 && ue4 >= ue4::ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID {
             r.fstring()?; // LocalizationId
         }
@@ -202,6 +207,8 @@ impl Summary {
             import_count: count(import_count, "import")?,
             import_offset,
             thumbnail_offset,
+            soft_paths_count: count(soft_paths_count, "soft object path")?,
+            soft_paths_offset,
             saved_by,
         })
     }

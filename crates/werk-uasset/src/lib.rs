@@ -6,14 +6,17 @@
 //! [`Error`] (or a warning on [`AssetInfo`]) and never panic.
 
 mod diff;
+mod material;
 mod objects;
 mod package;
+mod props;
 mod reader;
 mod thumbnail;
 
 use serde::Serialize;
 
-pub use diff::{compare, AssetDiff, Change, ChangeStatus};
+pub use diff::{compare, AssetDiff, Change, ChangeStatus, ObjectPropertyChanges, ParameterChange, PropertyChange};
+pub use material::{MaterialParameter, ParameterKind};
 pub use package::Summary;
 pub use thumbnail::{ImageFormat, Thumbnail};
 
@@ -39,6 +42,11 @@ pub struct Object {
     pub path: String,
     /// Class name without package, e.g. `K2Node_CallFunction`.
     pub class: String,
+    /// Tagged properties flattened to `(path, value)`, e.g.
+    /// `("ScalarParameterValues[0].ParameterValue", "0.65")`.
+    /// `None` when they could not be read.
+    #[serde(skip)]
+    pub properties: Option<Vec<(String, String)>>,
 }
 
 /// Everything stage 1 reads from a package.
@@ -56,6 +64,8 @@ pub struct AssetInfo {
     pub objects: Vec<Object>,
     /// Other packages this one references (`/Game/…`, `/Script/Engine`, …), sorted.
     pub references: Vec<String>,
+    /// For material instances: parent and overridden parameters.
+    pub material_parameters: Option<Vec<MaterialParameter>>,
     #[serde(skip)]
     pub thumbnail: Option<Thumbnail>,
     /// Parts that could not be read; what is present is still valid.
@@ -76,26 +86,57 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
     let tables = objects::Names::read(data, &summary).and_then(|names| {
         let imports = objects::read_imports(data, &summary, &names)?;
         let exports = objects::read_exports(data, &summary, &names)?;
-        Ok((imports, exports))
+        Ok((names, imports, exports))
     });
-    let (imports, exports) = tables.unwrap_or_else(|e| {
-        warnings.push(format!("object tables: {e}"));
-        (Vec::new(), Vec::new())
-    });
+    let (names, imports, exports) = match tables {
+        Ok((n, i, e)) => (Some(n), i, e),
+        Err(e) => {
+            warnings.push(format!("object tables: {e}"));
+            (None, Vec::new(), Vec::new())
+        }
+    };
 
     let res = objects::Resolver { imports: &imports, exports: &exports };
+    let soft_paths = match &names {
+        Some(n) => props::read_soft_paths(data, &summary, n).unwrap_or_else(|e| {
+            warnings.push(format!("soft object paths: {e}"));
+            Vec::new()
+        }),
+        None => Vec::new(),
+    };
+    let mut unreadable = 0;
     let objects: Vec<Object> = exports
         .iter()
         .enumerate()
-        .map(|(i, e)| Object {
-            path: res.path(i as i32 + 1),
-            class: res.name(e.class).unwrap_or("Class").to_string(),
+        .map(|(i, e)| {
+            let properties = names.as_ref().and_then(|names| {
+                let ctx = props::Ctx { names, res: &res, soft_paths: &soft_paths, ue5: summary.ue5 };
+                let class = res.name(e.class).unwrap_or("");
+                let flat = read_properties(data, e, class, &ctx);
+                if flat.is_none() && !props::fully_native(class) {
+                    unreadable += 1;
+                }
+                flat
+            });
+            Object {
+                path: res.path(i as i32 + 1),
+                class: res.name(e.class).unwrap_or("Class").to_string(),
+                properties,
+            }
         })
         .collect();
+    if unreadable > 0 {
+        warnings.push(format!("properties of {unreadable} object(s) could not be read"));
+    }
 
     let main = main_export(&exports);
     let asset_class = main.map(|i| objects[i].class.clone());
     let asset_name = main.map(|i| exports[i].name.clone());
+
+    let material_parameters = asset_class
+        .as_deref()
+        .filter(|c| material::is_material_instance(c))
+        .map(|_| material::parameters(&objects));
 
     let mut references: Vec<String> = imports
         .iter()
@@ -120,9 +161,26 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
         file_version_ue5: summary.ue5,
         objects,
         references,
+        material_parameters,
         thumbnail,
         warnings,
     })
+}
+
+/// Reads and flattens the tagged properties of one export.
+fn read_properties(data: &[u8], e: &objects::Export, class: &str, ctx: &props::Ctx) -> Option<Vec<(String, String)>> {
+    if e.serial_size <= 0 {
+        return Some(Vec::new());
+    }
+    let end = e.serial_offset.checked_add(e.serial_size)?;
+    if e.serial_offset < 0 || end as u64 > data.len() as u64 {
+        return None;
+    }
+    let mut r = reader::Reader::new(&data[e.serial_offset as usize..end as usize]);
+    let list = props::read_object_of_class(&mut r, class, ctx).ok()?;
+    let mut flat = Vec::new();
+    props::flatten(&list, "", &mut flat);
+    Some(flat)
 }
 
 /// The export that is "the asset": flagged `bIsAsset`, else the first top-level object
@@ -133,4 +191,50 @@ fn main_export(exports: &[objects::Export]) -> Option<usize> {
             .iter()
             .position(|e| e.outer == 0 && !e.name.starts_with("Default__") && e.serial_size > 0)
     })
+}
+
+/// Debugging aid: names, and every export with its class and raw serialized bytes.
+#[doc(hidden)]
+pub fn debug_exports(data: &[u8]) -> Result<(Vec<String>, Vec<(String, String, Vec<u8>)>)> {
+    let summary = Summary::read(data)?;
+    let names = objects::Names::read(data, &summary)?;
+    let imports = objects::read_imports(data, &summary, &names)?;
+    let exports = objects::read_exports(data, &summary, &names)?;
+    let res = objects::Resolver { imports: &imports, exports: &exports };
+    let mut out = Vec::new();
+    for (i, e) in exports.iter().enumerate() {
+        let start = e.serial_offset.max(0) as usize;
+        let end = (start + e.serial_size.max(0) as usize).min(data.len());
+        out.push((res.path(i as i32 + 1), res.name(e.class).unwrap_or("?").to_string(), data[start.min(end)..end].to_vec()));
+    }
+    Ok((names.all().to_vec(), out))
+}
+
+/// Debugging aid: why the properties of each export could not be read.
+#[doc(hidden)]
+pub fn debug_property_errors(data: &[u8]) -> Result<Vec<(String, String, String)>> {
+    let summary = Summary::read(data)?;
+    let names = objects::Names::read(data, &summary)?;
+    let imports = objects::read_imports(data, &summary, &names)?;
+    let exports = objects::read_exports(data, &summary, &names)?;
+    let res = objects::Resolver { imports: &imports, exports: &exports };
+    let soft_paths = props::read_soft_paths(data, &summary, &names)?;
+    let ctx = props::Ctx { names: &names, res: &res, soft_paths: &soft_paths, ue5: summary.ue5 };
+    let mut out = Vec::new();
+    for (i, e) in exports.iter().enumerate() {
+        if e.serial_size <= 0 {
+            continue;
+        }
+        let start = e.serial_offset as usize;
+        let end = start + e.serial_size as usize;
+        let Some(bytes) = data.get(start..end) else { continue };
+        let class = res.name(e.class).unwrap_or("");
+        if props::fully_native(class) {
+            continue;
+        }
+        if let Err(err) = props::read_object_of_class(&mut reader::Reader::new(bytes), class, &ctx) {
+            out.push((res.path(i as i32 + 1), res.name(e.class).unwrap_or("?").to_string(), err.to_string()));
+        }
+    }
+    Ok(out)
 }

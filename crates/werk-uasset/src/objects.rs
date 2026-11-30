@@ -23,6 +23,10 @@ impl Names {
         Ok(Self(names))
     }
 
+    pub fn all(&self) -> &[String] {
+        &self.0
+    }
+
     /// Reads an `FName` (index + number) and returns its display form.
     pub fn read_fname(&self, r: &mut Reader) -> Result<String> {
         let index = r.i32()?;
@@ -50,6 +54,7 @@ pub struct Export {
     pub outer: i32,
     pub name: String,
     pub serial_size: i64,
+    pub serial_offset: i64,
     pub is_asset: bool,
 }
 
@@ -90,14 +95,10 @@ pub(crate) fn read_exports(data: &[u8], s: &Summary, names: &Names) -> Result<Ve
         let outer = r.i32()?;
         let name = names.read_fname(&mut r)?;
         r.u32()?; // ObjectFlags
-        let serial_size = if s.ue4 < ue4::EXPORTMAP_64BIT_SERIALSIZES {
-            let size = r.i32()? as i64;
-            r.i32()?; // SerialOffset
-            size
+        let (serial_size, serial_offset) = if s.ue4 < ue4::EXPORTMAP_64BIT_SERIALSIZES {
+            (r.i32()? as i64, r.i32()? as i64)
         } else {
-            let size = r.i64()?;
-            r.i64()?; // SerialOffset
-            size
+            (r.i64()?, r.i64()?)
         };
         r.skip(12)?; // bForcedExport, bNotForClient, bNotForServer
         if s.ue5 < ue5::REMOVE_OBJECT_EXPORT_PACKAGE_GUID {
@@ -120,7 +121,7 @@ pub(crate) fn read_exports(data: &[u8], s: &Summary, names: &Names) -> Result<Ve
         if s.ue5 >= ue5::SCRIPT_SERIALIZATION_OFFSET && !s.unversioned_properties() {
             r.skip(16)?; // ScriptSerializationStartOffset, ScriptSerializationEndOffset
         }
-        out.push(Export { class, outer, name, serial_size, is_asset });
+        out.push(Export { class, outer, name, serial_size, serial_offset, is_asset });
     }
     Ok(out)
 }

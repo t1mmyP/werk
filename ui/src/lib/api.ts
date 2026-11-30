@@ -144,7 +144,38 @@ export interface AssetInfo {
   fileVersionUe5: number;
   objects: AssetObject[];
   references: string[];
+  /** Material instances: parent and overridden parameters. */
+  materialParameters: MaterialParameter[] | null;
   warnings: string[];
+}
+
+export type ParameterKind =
+  | "parent"
+  | "scalar"
+  | "vector"
+  | "doubleVector"
+  | "texture"
+  | "textureCollection"
+  | "runtimeVirtualTexture"
+  | "sparseVolumeTexture"
+  | "font"
+  | "staticSwitch"
+  | "componentMask";
+
+export interface MaterialParameter {
+  kind: ParameterKind;
+  name: string;
+  value: string;
+}
+
+/** A material-instance parameter in both versions; null = not overridden (parent value). */
+export interface ParameterChange {
+  kind: ParameterKind;
+  name: string;
+  before: string | null;
+  after: string | null;
+  /** null: unchanged. */
+  status: "added" | "removed" | "changed" | null;
 }
 
 export interface AssetSide {
@@ -161,10 +192,31 @@ export interface AssetChange {
   oldClass: string | null;
 }
 
+export interface PropertyChange {
+  /** Flattened path, e.g. `ScalarParameterValues[0].ParameterValue`. */
+  name: string;
+  /** null: not saved in that version (default value, or the object did not exist). */
+  before: string | null;
+  after: string | null;
+}
+
+export interface ObjectPropertyChanges {
+  path: string;
+  class: string;
+  /** null when the object exists in both versions. */
+  status: "added" | "removed" | "changed" | null;
+  changes: PropertyChange[];
+}
+
 export interface AssetCompare {
   before: AssetSide | null;
   after: AssetSide | null;
-  diff: { objects: AssetChange[]; references: AssetChange[] } | null;
+  diff: {
+    objects: AssetChange[];
+    references: AssetChange[];
+    properties: ObjectPropertyChanges[];
+    parameters: ParameterChange[];
+  } | null;
 }
 
 export interface CommitDetails {

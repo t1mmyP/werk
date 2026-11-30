@@ -19,6 +19,16 @@ fn main() {
         return;
     }
     println!("{}", serde_json::to_string_pretty(&a).unwrap());
+    if std::env::var_os("WERK_PROPS").is_some() {
+        for o in &a.objects {
+            println!("
+== {} ({})", o.path, o.class);
+            match &o.properties {
+                Some(props) => props.iter().for_each(|(k, v)| println!("   {k} = {v}")),
+                None => println!("   <properties unreadable>"),
+            }
+        }
+    }
     if let Some(t) = &a.thumbnail {
         println!("thumbnail: {} {}x{} {:?} ({} bytes)", t.object_path, t.width, t.height, t.format, t.data.len());
         if let Some(out) = std::env::var_os("WERK_THUMB_OUT") {
