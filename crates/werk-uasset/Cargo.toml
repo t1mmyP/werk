@@ -1,0 +1,13 @@
+[package]
+name = "werk-uasset"
+description = "Reads Unreal Engine editor packages (.uasset/.umap) for werk. — header, objects and thumbnails"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

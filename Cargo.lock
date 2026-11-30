@@ -5651,6 +5651,7 @@ dependencies = [
  "werk-git",
  "werk-project",
  "werk-settings",
+ "werk-uasset",
 ]
 
 [[package]]
@@ -5698,6 +5699,15 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
  "werk-project",
+]
+
+[[package]]
+name = "werk-uasset"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

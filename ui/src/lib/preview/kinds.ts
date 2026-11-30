@@ -1,9 +1,11 @@
 /** Which kind of visual preview a file gets, decided by its extension. */
-export type PreviewKind = "image" | "tga" | "model";
+export type PreviewKind = "image" | "tga" | "model" | "unreal";
 
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"]);
 export const MODEL_EXTS = ["glb", "gltf", "obj", "fbx", "stl", "ply", "dae", "3mf"] as const;
 const MODEL = new Set<string>(MODEL_EXTS);
+/** Unreal Engine packages, read by werk-uasset in the backend. */
+const UNREAL = new Set(["uasset", "umap"]);
 /** Text formats whose source is still worth reading next to the preview. */
 const TEXTUAL = new Set(["svg", "gltf", "obj", "dae", "ply"]);
 
@@ -18,6 +20,7 @@ export function previewKind(path: string): PreviewKind | null {
   if (IMAGE.has(ext)) return "image";
   if (ext === "tga") return "tga";
   if (MODEL.has(ext)) return "model";
+  if (UNREAL.has(ext)) return "unreal";
   return null;
 }
 

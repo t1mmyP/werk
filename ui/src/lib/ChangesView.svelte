@@ -13,6 +13,8 @@
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
   import ImageCompare, { type Side } from "./preview/ImageCompare.svelte";
+  import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import type { AssetSource } from "./api";
   import { hasTextSource, previewKind } from "./preview/kinds";
 
   let {
@@ -413,6 +415,18 @@
     return { row: r, before, after };
   });
 
+  /** Unreal assets: before/after read and compared by the backend. */
+  const unrealCompare = $derived.by(() => {
+    const r = shownRow;
+    if (!r || previewKind(r.path) !== "unreal") return null;
+    const isStaged = selList === "staged";
+    const src = (path: string, source: "head" | "index" | "workdir"): AssetSource => ({ kind: "working", path, source });
+    const isNew = r.kind === "added" || r.kind === "untracked";
+    const before = isNew ? null : src(r.oldPath ?? r.path, isStaged ? "head" : "index");
+    const after = r.kind === "deleted" ? null : src(r.path, isStaged ? "index" : "workdir");
+    return { row: r, before, after };
+  });
+
   async function discard(paths: string[]) {
     paths = paths.filter((p) => !pending.has(p));
     if (!paths.length) return;
@@ -616,7 +630,16 @@
   </div>
 
   <div class="diff-pane">
-    {#if compare && !showDiff}
+    {#if unrealCompare}
+      <UnrealAssetView
+        path={unrealCompare.row.path}
+        oldPath={unrealCompare.row.oldPath}
+        kind={unrealCompare.row.kind}
+        before={unrealCompare.before}
+        after={unrealCompare.after}
+        reloadKey={status}
+      />
+    {:else if compare && !showDiff}
       <ImageCompare
         path={compare.row.path}
         oldPath={compare.row.oldPath}

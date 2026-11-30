@@ -128,6 +128,152 @@ export interface FileContent {
   text: string | null;
 }
 
+/** Where one version of an Unreal asset is read from. */
+export type AssetSource =
+  | { kind: "working"; path: string; source: "head" | "index" | "workdir" }
+  | { kind: "commit"; id: string; path: string };
+
+export interface AssetObject {
+  /** Path below the package, e.g. `BP_Door:EventGraph.K2Node_CallFunction_3`. */
+  path: string;
+  class: string;
+}
+
+export interface AssetInfo {
+  assetClass: string | null;
+  assetName: string | null;
+  savedBy: string | null;
+  fileVersionUe4: number;
+  fileVersionUe5: number;
+  objects: AssetObject[];
+  references: string[];
+  /** Material instances: parent and overridden parameters. */
+  materialParameters: MaterialParameter[] | null;
+  warnings: string[];
+}
+
+export type ParameterKind =
+  | "parent"
+  | "scalar"
+  | "vector"
+  | "doubleVector"
+  | "texture"
+  | "textureCollection"
+  | "runtimeVirtualTexture"
+  | "sparseVolumeTexture"
+  | "font"
+  | "staticSwitch"
+  | "componentMask";
+
+export interface MaterialParameter {
+  kind: ParameterKind;
+  name: string;
+  value: string;
+}
+
+/** A material-instance parameter in both versions; null = not overridden (parent value). */
+export interface ParameterChange {
+  kind: ParameterKind;
+  name: string;
+  before: string | null;
+  after: string | null;
+  /** null: unchanged. */
+  status: "added" | "removed" | "changed" | null;
+}
+
+export interface AssetSide {
+  info: AssetInfo | null;
+  /** Editor thumbnail as a data URL. */
+  thumbnail: string | null;
+  error: string | null;
+}
+
+export interface AssetChange {
+  path: string;
+  status: "added" | "removed" | "changed";
+  class: string | null;
+  oldClass: string | null;
+}
+
+export interface PropertyChange {
+  /** Flattened path, e.g. `ScalarParameterValues[0].ParameterValue`. */
+  name: string;
+  /** null: not saved in that version (default value, or the object did not exist). */
+  before: string | null;
+  after: string | null;
+}
+
+export interface ObjectPropertyChanges {
+  path: string;
+  class: string;
+  /** null when the object exists in both versions. */
+  status: "added" | "removed" | "changed" | null;
+  changes: PropertyChange[];
+}
+
+export interface GraphPin {
+  /** Unique among the node's inputs (or outputs); links refer to it. */
+  id: string;
+  /** Label; empty for unlabeled pins (exec, single outputs). */
+  name: string;
+  /** Default/constant shown when nothing is connected. */
+  value: string | null;
+  /** Pin type for coloring: `exec`, `bool`, `real`, `struct:Vector`, … */
+  kind: string | null;
+}
+
+export interface GraphNode {
+  /** Stable across versions (expression GUID, else object path). */
+  id: string;
+  path: string;
+  class: string;
+  kind: "expression" | "result" | "comment";
+  title: string;
+  subtitle: string | null;
+  x: number;
+  y: number;
+  width: number | null;
+  height: number | null;
+  color: string | null;
+  inputs: GraphPin[];
+  outputs: GraphPin[];
+  /** Blueprint comment bubble. */
+  comment: string | null;
+  /** null: unchanged (or a single version without comparison). */
+  status: "added" | "removed" | "changed" | null;
+  moved: boolean;
+  changes: PropertyChange[];
+}
+
+export interface GraphLink {
+  from: string;
+  fromPin: string;
+  to: string;
+  toPin: string;
+  status: "added" | "removed" | "changed" | null;
+}
+
+export interface GraphDiff {
+  /** `Material Graph`, `EventGraph`, a function name, … */
+  name: string;
+  /** The whole graph was added or removed. */
+  status: "added" | "removed" | "changed" | null;
+  nodes: GraphNode[];
+  links: GraphLink[];
+}
+
+export interface AssetCompare {
+  before: AssetSide | null;
+  after: AssetSide | null;
+  diff: {
+    objects: AssetChange[];
+    references: AssetChange[];
+    properties: ObjectPropertyChanges[];
+    parameters: ParameterChange[];
+    graphs: GraphDiff[];
+  } | null;
+}
+
 export interface CommitDetails {
   commit: CommitInfo;
   files: ChangedFile[];
@@ -302,6 +448,9 @@ export const api = {
   /** A working-copy file as of the last commit, the index (staged) or on disk. */
   workingFileBytes: (path: string, source: "head" | "index" | "workdir") =>
     invoke<ArrayBuffer>("working_file_bytes", { path, source }),
+  /** Reads up to two versions of an Unreal asset; a null side did not exist. */
+  unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
+    invoke<AssetCompare>("unreal_asset", { before, after }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),
