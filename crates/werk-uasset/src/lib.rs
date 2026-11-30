@@ -6,6 +6,7 @@
 //! [`Error`] (or a warning on [`AssetInfo`]) and never panic.
 
 mod diff;
+mod graph;
 mod material;
 mod objects;
 mod package;
@@ -16,6 +17,7 @@ mod thumbnail;
 use serde::Serialize;
 
 pub use diff::{compare, AssetDiff, Change, ChangeStatus, ObjectPropertyChanges, ParameterChange, PropertyChange};
+pub use graph::{DiffLink, DiffNode, Graph, GraphDiff, Link, Node, NodeKind, Pin};
 pub use material::{MaterialParameter, ParameterKind};
 pub use package::Summary;
 pub use thumbnail::{ImageFormat, Thumbnail};
@@ -35,7 +37,7 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// One object stored in the package (an export).
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Object {
     /// Path below the package, e.g. `BP_Door:EventGraph.K2Node_CallFunction_3`.
@@ -47,6 +49,9 @@ pub struct Object {
     /// `None` when they could not be read.
     #[serde(skip)]
     pub properties: Option<Vec<(String, String)>>,
+    /// The same properties as a typed tree, for building graphs.
+    #[serde(skip)]
+    pub(crate) tree: Option<Vec<props::Property>>,
 }
 
 /// Everything stage 1 reads from a package.
@@ -66,6 +71,9 @@ pub struct AssetInfo {
     pub references: Vec<String>,
     /// For material instances: parent and overridden parameters.
     pub material_parameters: Option<Vec<MaterialParameter>>,
+    /// For materials and material functions: the node graph.
+    #[serde(skip)]
+    pub graph: Option<Graph>,
     #[serde(skip)]
     pub thumbnail: Option<Thumbnail>,
     /// Parts that could not be read; what is present is still valid.
@@ -109,19 +117,25 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let properties = names.as_ref().and_then(|names| {
+            let tree = names.as_ref().and_then(|names| {
                 let ctx = props::Ctx { names, res: &res, soft_paths: &soft_paths, ue5: summary.ue5 };
                 let class = res.name(e.class).unwrap_or("");
-                let flat = read_properties(data, e, class, &ctx);
-                if flat.is_none() && !props::fully_native(class) {
+                let tree = read_properties(data, e, class, &ctx);
+                if tree.is_none() && !props::fully_native(class) {
                     unreadable += 1;
                 }
+                tree
+            });
+            let properties = tree.as_ref().map(|t| {
+                let mut flat = Vec::new();
+                props::flatten(t, "", &mut flat);
                 flat
             });
             Object {
                 path: res.path(i as i32 + 1),
                 class: res.name(e.class).unwrap_or("Class").to_string(),
                 properties,
+                tree,
             }
         })
         .collect();
@@ -137,6 +151,8 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
         .as_deref()
         .filter(|c| material::is_material_instance(c))
         .map(|_| material::parameters(&objects));
+
+    let graph = graph::material_graph(asset_class.as_deref(), asset_name.as_deref(), &objects);
 
     let mut references: Vec<String> = imports
         .iter()
@@ -162,13 +178,14 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
         objects,
         references,
         material_parameters,
+        graph,
         thumbnail,
         warnings,
     })
 }
 
 /// Reads and flattens the tagged properties of one export.
-fn read_properties(data: &[u8], e: &objects::Export, class: &str, ctx: &props::Ctx) -> Option<Vec<(String, String)>> {
+fn read_properties(data: &[u8], e: &objects::Export, class: &str, ctx: &props::Ctx) -> Option<Vec<props::Property>> {
     if e.serial_size <= 0 {
         return Some(Vec::new());
     }
@@ -177,10 +194,7 @@ fn read_properties(data: &[u8], e: &objects::Export, class: &str, ctx: &props::C
         return None;
     }
     let mut r = reader::Reader::new(&data[e.serial_offset as usize..end as usize]);
-    let list = props::read_object_of_class(&mut r, class, ctx).ok()?;
-    let mut flat = Vec::new();
-    props::flatten(&list, "", &mut flat);
-    Some(flat)
+    props::read_object_of_class(&mut r, class, ctx).ok()
 }
 
 /// The export that is "the asset": flagged `bIsAsset`, else the first top-level object

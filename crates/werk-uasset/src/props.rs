@@ -52,8 +52,22 @@ pub enum Value {
     Struct(Vec<Property>),
     Array(Vec<Value>),
     Map(Vec<(Value, Value)>),
+    /// A material graph link (`FExpressionInput`), or a material output that
+    /// is not connected but may use a constant (`FMaterialInput<T>`).
+    Input(Input),
     /// Could not be decoded: length and a hash of the bytes, to still detect changes.
     Raw { len: usize, hash: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Input {
+    /// Path of the source expression; `None` when not connected.
+    pub expression: Option<String>,
+    pub output: i32,
+    /// Selected channels (`RGB`, `R`, …); empty for the whole output.
+    pub mask: String,
+    /// Constant used when not connected, if enabled.
+    pub constant: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -409,7 +423,7 @@ fn read_struct(r: &mut Reader, ctx: &Ctx, name: &str, native: bool) -> Result<Va
         "SoftObjectPath" | "SoftClassPath" => soft_path(r, ctx)?.unwrap_or_else(|| "None".into()),
         "ExpressionInput" | "ColorMaterialInput" | "ScalarMaterialInput" | "VectorMaterialInput"
         | "Vector2MaterialInput" | "ShadingModelMaterialInput" | "MaterialAttributesInput"
-        | "SubstrateMaterialInput" => expression_input(r, ctx)?,
+        | "SubstrateMaterialInput" => return Ok(Value::Input(expression_input(r, ctx)?)),
         "TopLevelAssetPath" => {
             let pkg = ctx.names.read_fname(r)?;
             let asset = ctx.names.read_fname(r)?;
@@ -425,7 +439,7 @@ fn read_struct(r: &mut Reader, ctx: &Ctx, name: &str, native: bool) -> Result<Va
 /// `Expression: i32, OutputIndex: i32, InputName: FName, Mask, MaskR, MaskG, MaskB, MaskA: i32`
 /// `[UseConstant: bool32, Constant: T]`.
 /// Shown as `<source expression> #<output>` or `Constant <value>` / `None`.
-fn expression_input(r: &mut Reader, ctx: &Ctx) -> Result<String> {
+fn expression_input(r: &mut Reader, ctx: &Ctx) -> Result<Input> {
     let expression = r.i32()?;
     let output = r.i32()?;
     ctx.names.read_fname(r)?; // InputName (editor display only)
@@ -444,21 +458,28 @@ fn expression_input(r: &mut Reader, ctx: &Ctx) -> Result<String> {
     } else {
         None
     };
-    if expression != 0 {
-        let mut s = ctx.res.path(expression);
-        if output != 0 {
-            s.push_str(&format!(" #{output}"));
-        }
-        if mask[0] != 0 {
-            let channels: String =
-                ["R", "G", "B", "A"].iter().zip(&mask[1..]).filter(|(_, &m)| m != 0).map(|(c, _)| *c).collect();
-            s.push_str(&format!(" .{channels}"));
-        }
-        Ok(s)
-    } else if let Some(c) = constant {
-        Ok(format!("Constant {c}"))
+    let mask = if mask[0] != 0 {
+        ["R", "G", "B", "A"].iter().zip(&mask[1..]).filter(|(_, &m)| m != 0).map(|(c, _)| *c).collect()
     } else {
-        Ok("None".into())
+        String::new()
+    };
+    Ok(Input { expression: (expression != 0).then(|| ctx.res.path(expression)), output, mask, constant })
+}
+
+fn display_input(i: &Input) -> String {
+    match (&i.expression, &i.constant) {
+        (Some(e), _) => {
+            let mut s = e.clone();
+            if i.output != 0 {
+                s.push_str(&format!(" #{}", i.output));
+            }
+            if !i.mask.is_empty() {
+                s.push_str(&format!(" .{}", i.mask));
+            }
+            s
+        }
+        (None, Some(c)) => format!("Constant {c}"),
+        (None, None) => "None".into(),
     }
 }
 
@@ -617,6 +638,7 @@ pub(crate) fn display(v: &Value) -> String {
         Value::Name(n) => n.clone(),
         Value::Object(o) => o.clone().unwrap_or_else(|| "None".into()),
         Value::Native(s) => s.clone(),
+        Value::Input(i) => display_input(i),
         Value::Struct(_) | Value::Array(_) | Value::Map(_) => {
             let mut flat = Vec::new();
             flatten_value(v, String::new(), &mut flat);

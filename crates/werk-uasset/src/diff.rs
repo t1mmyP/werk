@@ -72,6 +72,8 @@ pub struct AssetDiff {
     pub properties: Vec<ObjectPropertyChanges>,
     /// Material instances: every parameter of both versions, changed or not.
     pub parameters: Vec<ParameterChange>,
+    /// Materials and material functions: both graphs merged, with changes marked.
+    pub graph: Option<crate::GraphDiff>,
 }
 
 impl AssetDiff {
@@ -108,6 +110,7 @@ pub fn compare(before: Option<&AssetInfo>, after: Option<&AssetInfo>) -> AssetDi
         references: diff_maps(&refs_of(before), &refs_of(after), false),
         properties: diff_properties(before, after),
         parameters: diff_parameters(before, after),
+        graph: crate::graph::diff(before, after),
     }
 }
 
@@ -241,9 +244,10 @@ mod tests {
             saved_by: None,
             file_version_ue4: 522,
             file_version_ue5: 1009,
-            objects: objects.iter().map(|(p, c)| Object { path: p.to_string(), class: c.to_string(), properties: None }).collect(),
+            objects: objects.iter().map(|(p, c)| Object { path: p.to_string(), class: c.to_string(), properties: None, tree: None }).collect(),
             references: refs.iter().map(|r| r.to_string()).collect(),
             material_parameters: None,
+            graph: None,
             thumbnail: None,
             warnings: Vec::new(),
         }

@@ -208,6 +208,46 @@ export interface ObjectPropertyChanges {
   changes: PropertyChange[];
 }
 
+export interface GraphPin {
+  name: string;
+  /** Constant used when nothing is connected (material outputs). */
+  value: string | null;
+}
+
+export interface GraphNode {
+  /** Stable across versions (expression GUID, else object path). */
+  id: string;
+  path: string;
+  class: string;
+  kind: "expression" | "result" | "comment";
+  title: string;
+  subtitle: string | null;
+  x: number;
+  y: number;
+  width: number | null;
+  height: number | null;
+  color: string | null;
+  inputs: GraphPin[];
+  outputs: string[];
+  /** null: unchanged (or a single version without comparison). */
+  status: "added" | "removed" | "changed" | null;
+  moved: boolean;
+  changes: PropertyChange[];
+}
+
+export interface GraphLink {
+  from: string;
+  fromOutput: number;
+  to: string;
+  toInput: string;
+  status: "added" | "removed" | "changed" | null;
+}
+
+export interface GraphDiff {
+  nodes: GraphNode[];
+  links: GraphLink[];
+}
+
 export interface AssetCompare {
   before: AssetSide | null;
   after: AssetSide | null;
@@ -216,6 +256,7 @@ export interface AssetCompare {
     references: AssetChange[];
     properties: ObjectPropertyChanges[];
     parameters: ParameterChange[];
+    graph: GraphDiff | null;
   } | null;
 }
 

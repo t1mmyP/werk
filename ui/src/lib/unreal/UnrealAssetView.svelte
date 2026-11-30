@@ -10,6 +10,7 @@
     type ChangeKind,
     type ObjectPropertyChanges,
   } from "../api";
+  import NodeGraph from "./NodeGraph.svelte";
   import ParamTable from "./ParamTable.svelte";
   import { swatch } from "./values";
 
@@ -40,6 +41,8 @@
   let error = $state<string | null>(null);
   let shownPath: string | null = null;
   let showAll = $state(false);
+  /** Chosen tab; null picks the graph when it has changes, else the details. */
+  let tab = $state<"details" | "graph" | null>(null);
 
   $effect(() => {
     const p = path;
@@ -51,6 +54,7 @@
       shownPath = p;
       data = null;
       showAll = false;
+      tab = null;
     }
     error = null;
     let stale = false;
@@ -74,6 +78,13 @@
   const referenceChanges = $derived(data?.diff?.references ?? []);
   const propertyChanges = $derived(data?.diff?.properties ?? []);
   const parameterRows = $derived(data?.diff?.parameters ?? []);
+  const graphData = $derived(data?.diff?.graph?.nodes.length ? data.diff.graph : null);
+  const graphChanges = $derived(
+    graphData
+      ? graphData.nodes.filter((n) => n.status || n.moved).length + graphData.links.filter((l) => l.status).length
+      : 0,
+  );
+  const shownTab = $derived(graphData ? (tab ?? (graphChanges && !single ? "graph" : "details")) : "details");
   const parameterChanged = $derived(parameterRows.some((p) => p.status));
   /** Objects that exist in both versions and whose values changed. */
   const modifiedObjects = $derived(propertyChanges.filter((o) => !o.status));
@@ -120,6 +131,17 @@
   {:else if !data}
     <div class="empty dim">Reading asset…</div>
   {:else}
+    {#if graphData}
+      <div class="tabs">
+        <button class="ghost tiny" class:active={shownTab === "details"} onclick={() => (tab = "details")}>Details</button>
+        <button class="ghost tiny" class:active={shownTab === "graph"} onclick={() => (tab = "graph")}>
+          Graph{#if graphChanges && !single}<span class="badge">{graphChanges}</span>{/if}
+        </button>
+      </div>
+    {/if}
+    {#if shownTab === "graph" && graphData}
+      <div class="graph-wrap"><NodeGraph graph={graphData} single={single || !data.before || !data.after} /></div>
+    {:else}
     <div class="body">
       <div class="sides">
         {#each sides as { key, label, side } (key)}
@@ -208,6 +230,7 @@
         {/if}
       {/if}
     </div>
+    {/if}
   {/if}
 </div>
 
@@ -296,6 +319,28 @@
   }
   .spacer {
     flex: 1;
+  }
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tabs .active {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .badge {
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 8px;
+    font-size: 10px;
+    background: var(--modified);
+    color: var(--bg);
+  }
+  .graph-wrap {
+    flex: 1;
+    min-height: 0;
   }
   .body {
     flex: 1;
