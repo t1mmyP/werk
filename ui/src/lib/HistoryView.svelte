@@ -5,30 +5,170 @@
     errorText,
     KIND_LETTER,
     relativeTime,
+    WORKTREE_ID,
+    type BranchInfo,
     type ChangeKind,
     type CommitDetails,
+    type CommitInfo,
     type FileContent,
     type FileDiff,
     type GraphRow,
+    type HostIcon,
+    type RemoteHost,
+    type RepoInfo,
+    type StatusEntry,
   } from "./api";
+  import Avatar from "./Avatar.svelte";
   import DiffView from "./DiffView.svelte";
   import GraphCell from "./GraphCell.svelte";
   import FileContentView from "./FileContentView.svelte";
   import FileTree from "./FileTree.svelte";
   import Icon from "./Icon.svelte";
+  import ProviderIcon from "./ProviderIcon.svelte";
 
   let {
     rows,
+    info,
+    status = [],
+    branches = [],
+    remotes = [],
     canPush = false,
+    onOpenChanges,
     onChanged,
     onError,
   }: {
     rows: GraphRow[];
+    info: RepoInfo;
+    /** Working-tree status, summarised on the "Uncommitted changes" row. */
+    status?: StatusEntry[];
+    /** For upstreams and ahead/behind counts on the branch labels. */
+    branches?: BranchInfo[];
+    remotes?: RemoteHost[];
     /** The repository has a remote, so new tags can be published. */
     canPush?: boolean;
+    /** Clicking the "Uncommitted changes" row opens the Changes tab. */
+    onOpenChanges: () => void;
     onChanged: () => Promise<void>;
     onError: (msg: string) => void;
   } = $props();
+
+  // ---- local state: HEAD, upstream, uncommitted changes ----
+
+  const current = $derived(branches.find((b) => b.isHead && b.kind === "local") ?? null);
+  const headId = $derived(info.headCommit);
+  /** Real commits only (no "Uncommitted changes" row), for keyboard navigation. */
+  const commitRows = $derived(rows.filter((r) => r.commit.id !== WORKTREE_ID));
+  const headIndex = $derived(rows.findIndex((r) => r.commit.id === headId));
+  const hasWorktreeRow = $derived(rows[0]?.commit.id === WORKTREE_ID);
+
+  /**
+   * Rows the dashed "Uncommitted changes" → HEAD link passes through. It runs in
+   * lane 0 (the pseudo row comes first) until HEAD, or until another branch
+   * joins that lane on its way to HEAD.
+   */
+  const dashedRows = $derived.by(() => {
+    const out = new Set<number>();
+    if (!hasWorktreeRow || headIndex < 0) return out;
+    for (let i = 1; i <= headIndex; i++) {
+      out.add(i);
+      if (rows[i].segments.some((s) => s.kind === "out" && s.to === 0 && s.from !== 0)) break;
+    }
+    return out;
+  });
+
+  const changeSummary = $derived.by(() => {
+    let staged = 0;
+    let modified = 0;
+    let added = 0;
+    let conflicted = 0;
+    for (const e of status) {
+      if (e.staged) staged++;
+      if (e.unstaged === "untracked") added++;
+      else if (e.unstaged === "conflicted") conflicted++;
+      else if (e.unstaged) modified++;
+    }
+    return { staged, modified, added, conflicted };
+  });
+
+  const STATE_LABEL: Record<string, string> = {
+    merge: "Merge in progress",
+    rebase: "Rebase in progress",
+    "cherry-pick": "Cherry-pick in progress",
+    revert: "Revert in progress",
+  };
+
+  // ---- remotes and branch labels ----
+
+  function remoteOf(refName: string): RemoteHost | null {
+    // The longest matching name wins (remote names may contain "/").
+    let best: RemoteHost | null = null;
+    for (const r of remotes) if (refName.startsWith(`${r.name}/`) && r.name.length > (best?.name.length ?? -1)) best = r;
+    if (best) return best;
+    const name = info.remotes.find((r) => refName.startsWith(`${r}/`));
+    return name ? { name, url: "", host: null, icon: "git" } : null;
+  }
+
+  /** Short web-style address of a remote, e.g. "github.com/owner/repo". */
+  function remoteAddress(r: RemoteHost): string {
+    const path = r.url
+      .replace(/^[a-z+]+:\/\/(?:[^@/]*@)?[^/:]+(?::\d+)?\//i, "")
+      .replace(/^[^@]+@[^:]+:/, "")
+      .replace(/\.git$/, "")
+      .replace(/\/$/, "");
+    return r.host ? `${r.host}/${path}` : r.url;
+  }
+
+  const upstreamRemote = $derived(current?.upstream ? remoteOf(current.upstream) : null);
+  /** The remote shown in the header: the current branch's, else origin, else the first. */
+  const mainRemote = $derived(upstreamRemote ?? remotes.find((r) => r.name === "origin") ?? remotes[0] ?? null);
+
+  type Label =
+    | { kind: "branch"; name: string; head: boolean; remotes: { name: string; icon: HostIcon }[]; ahead: number; behind: number }
+    | { kind: "remote"; name: string; remote: string; icon: HostIcon }
+    | { kind: "tag"; name: string }
+    | { kind: "detached" };
+
+  /**
+   * Labels for a commit, Fork-style: a local branch and its upstream on the same
+   * commit become one label ("main" + origin icon); HEAD's branch comes first.
+   */
+  function labelsOf(c: CommitInfo): Label[] {
+    const out: Label[] = [];
+    const remoteRefs = c.refs.filter((r) => r.kind === "remote");
+    const used = new Set<string>();
+    if (info.isDetached && c.id === headId) out.push({ kind: "detached" });
+    const locals = c.refs.filter((r) => r.kind === "local").sort((a, b) => Number(b.isHead) - Number(a.isHead));
+    for (const l of locals) {
+      const b = branches.find((b) => b.kind === "local" && b.name === l.name);
+      const matches = remoteRefs.filter((r) =>
+        b?.upstream ? r.name === b.upstream : r.name === `${remoteOf(r.name)?.name}/${l.name}`,
+      );
+      for (const m of matches) used.add(m.name);
+      out.push({
+        kind: "branch",
+        name: l.name,
+        head: l.isHead,
+        remotes: matches.map((m) => {
+          const r = remoteOf(m.name);
+          return { name: r?.name ?? m.name, icon: r?.icon ?? "git" };
+        }),
+        ahead: b?.ahead ?? 0,
+        behind: b?.behind ?? 0,
+      });
+    }
+    for (const r of remoteRefs) {
+      if (used.has(r.name)) continue;
+      const remote = remoteOf(r.name);
+      out.push({
+        kind: "remote",
+        name: remote ? r.name.slice(remote.name.length + 1) : r.name,
+        remote: remote?.name ?? "",
+        icon: remote?.icon ?? "git",
+      });
+    }
+    for (const t of c.refs) if (t.kind === "tag") out.push({ kind: "tag", name: t.name });
+    return out;
+  }
 
   let selectedId = $state<string | null>(null);
   let details = $state<CommitDetails | null>(null);
@@ -171,8 +311,8 @@
   function onKey(e: KeyboardEvent) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
-    const i = rows.findIndex((r) => r.commit.id === selectedId);
-    const next = rows[Math.min(rows.length - 1, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    const i = commitRows.findIndex((r) => r.commit.id === selectedId);
+    const next = commitRows[Math.min(commitRows.length - 1, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)))];
     if (next) {
       selectCommit(next.commit.id);
       document.getElementById(`c-${next.commit.id}`)?.scrollIntoView({ block: "nearest" });
@@ -180,37 +320,148 @@
   }
 </script>
 
+{#snippet label(l: Label)}
+  {#if l.kind === "branch"}
+    <span
+      class="ref ref-local"
+      class:head={l.head}
+      title={l.head
+        ? `${l.name} – your current branch${l.remotes.length ? `, same as ${l.remotes.map((r) => `${r.name}/${l.name}`).join(", ")}` : ""}`
+        : l.remotes.length
+          ? `${l.name}, same as ${l.remotes.map((r) => `${r.name}/${l.name}`).join(", ")}`
+          : `${l.name} – local branch, not on the remote at this commit`}
+    >
+      <span class="ref-main">
+        {#if l.head}<Icon name="check" size={11} />{:else}<Icon name="branch" size={11} />{/if}
+        {l.name}
+        {#if l.ahead}<span class="ab" title="{l.ahead} commit(s) to push">↑{l.ahead}</span>{/if}
+        {#if l.behind}<span class="ab" title="{l.behind} commit(s) to pull">↓{l.behind}</span>{/if}
+      </span>
+      {#each l.remotes as r (r.name)}
+        <span class="ref-remote-part"><ProviderIcon name={r.icon} size={10} />{r.name}</span>
+      {/each}
+    </span>
+  {:else if l.kind === "remote"}
+    <span class="ref ref-remote" title="{l.remote ? `${l.remote}/` : ''}{l.name} – branch on the remote, no local branch here">
+      <span class="ref-main">
+        <ProviderIcon name={l.icon} size={10} />
+        {#if l.remote}<span class="ref-prefix">{l.remote}/</span>{/if}{l.name}
+      </span>
+    </span>
+  {:else if l.kind === "tag"}
+    <span class="ref ref-tag" title="Tag {l.name}"><span class="ref-main"><Icon name="tag" size={11} />{l.name}</span></span>
+  {:else}
+    <span class="ref ref-detached" title="HEAD is detached: you are on this commit, not on a branch">
+      <span class="ref-main">HEAD</span>
+    </span>
+  {/if}
+{/snippet}
+
 <div class="history">
+  <div class="local-bar">
+    <span class="where" class:detached={info.isDetached}>
+      {#if info.isDetached}
+        <Icon name="alert" size={13} />
+        Detached HEAD{#if headId}&nbsp;at <span class="mono">{headId.slice(0, 7)}</span>{/if}
+      {:else}
+        <Icon name="branch" size={13} />
+        <strong>{info.headBranch ?? "—"}</strong>
+      {/if}
+    </span>
+    {#if current?.upstream}
+      <span class="dim track" title="Tracks {current.upstream}">
+        →
+        {#if upstreamRemote}<ProviderIcon name={upstreamRemote.icon} size={12} />{/if}
+        {current.upstream}
+      </span>
+      {#if current.ahead || current.behind}
+        {#if current.ahead}<span class="chip push" title="Commits only on this computer">↑ {current.ahead} to push</span>{/if}
+        {#if current.behind}<span class="chip pull" title="Commits on the remote you do not have yet">↓ {current.behind} to pull</span>{/if}
+      {:else}
+        <span class="chip ok" title="Your branch and {current.upstream} point at the same commit"><Icon name="check" size={11} />Up to date</span>
+      {/if}
+    {:else if !info.isDetached && remotes.length}
+      <span class="chip dim" title="This branch has not been pushed yet">Not on the remote</span>
+    {/if}
+    {#if status.length}
+      <button class="chip changes" title="Open the Changes tab" onclick={onOpenChanges}>
+        {status.length} uncommitted {status.length === 1 ? "change" : "changes"}
+      </button>
+    {/if}
+    {#if info.state}
+      <span class="chip warn">{STATE_LABEL[info.state] ?? `${info.state} in progress`}</span>
+    {/if}
+    <span class="spacer"></span>
+    {#if mainRemote}
+      <span class="remote dim" title="{mainRemote.name}: {mainRemote.url}">
+        <ProviderIcon name={mainRemote.icon} size={14} />
+        <span class="remote-addr">{remoteAddress(mainRemote)}</span>
+      </span>
+    {:else}
+      <span class="remote dim" title="No remote configured"><ProviderIcon name="git" size={14} />Local only</span>
+    {/if}
+  </div>
   <div class="list" tabindex="0" role="listbox" onkeydown={onKey}>
-    {#each rows as row (row.commit.id)}
-      <div
-        id="c-{row.commit.id}"
-        class="row"
-        class:selected={row.commit.id === selectedId}
-        class:unpushed={!row.commit.pushed}
-        role="option"
-        aria-selected={row.commit.id === selectedId}
-        tabindex="-1"
-        onclick={() => selectCommit(row.commit.id)}
-        oncontextmenu={(e) => {
-          e.preventDefault();
-          selectCommit(row.commit.id);
-          startTag();
-        }}
-        onkeydown={() => {}}
-      >
-        <span class="push-dot" title={row.commit.pushed ? undefined : "Not pushed yet"}></span>
-        <GraphCell {row} {lanes} />
-        <div class="summary">
-          {#each row.commit.refs as r}
-            <span class="ref ref-{r.kind}" class:head={r.isHead}>{r.kind === "tag" ? `#${r.name}` : r.name}</span>
-          {/each}
-          <span class="text">{row.commit.summary}</span>
+    {#each rows as row, i (row.commit.id)}
+      {#if row.commit.id === WORKTREE_ID}
+        <div
+          class="row worktree"
+          role="option"
+          aria-selected="false"
+          tabindex="-1"
+          title="Open the Changes tab to review and commit"
+          onclick={onOpenChanges}
+          onkeydown={() => {}}
+        >
+          <span class="push-dot"></span>
+          <GraphCell {row} {lanes} worktree />
+          <div class="summary">
+            <span class="text">Uncommitted changes</span>
+            {#if changeSummary.conflicted}<span class="count-chip conflicted">{changeSummary.conflicted} conflicted</span>{/if}
+            {#if changeSummary.staged}<span class="count-chip staged">{changeSummary.staged} staged</span>{/if}
+            {#if changeSummary.modified}<span class="count-chip modified">{changeSummary.modified} changed</span>{/if}
+            {#if changeSummary.added}<span class="count-chip added">{changeSummary.added} new</span>{/if}
+          </div>
+          <span class="author dim"></span>
+          <span class="date dim">now</span>
+          <span class="sha dim mono"></span>
         </div>
-        <span class="author dim">{row.commit.author.name}</span>
-        <span class="date dim">{relativeTime(row.commit.author.time)}</span>
-        <span class="sha dim mono">{row.commit.shortId}</span>
-      </div>
+      {:else}
+        <div
+          id="c-{row.commit.id}"
+          class="row"
+          class:selected={row.commit.id === selectedId}
+          class:unpushed={!row.commit.pushed}
+          class:is-head={row.commit.id === headId}
+          role="option"
+          aria-selected={row.commit.id === selectedId}
+          tabindex="-1"
+          onclick={() => selectCommit(row.commit.id)}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            selectCommit(row.commit.id);
+            startTag();
+          }}
+          onkeydown={() => {}}
+        >
+          <span class="push-dot" title={row.commit.pushed ? undefined : "Not pushed yet"}></span>
+          <GraphCell {row} {lanes} head={row.commit.id === headId} dashed={dashedRows.has(i)} />
+          <div class="summary">
+            {#each labelsOf(row.commit) as l}
+              {@render label(l)}
+            {/each}
+            <span class="text">{row.commit.summary}</span>
+          </div>
+          <span class="author dim" title="{row.commit.author.name} <{row.commit.author.email}>">
+            <Avatar name={row.commit.author.name} email={row.commit.author.email} size={18} />
+            <span class="author-name">{row.commit.author.name}</span>
+          </span>
+          <span class="date dim" title={new Date(row.commit.author.time * 1000).toLocaleString()}>
+            {relativeTime(row.commit.author.time)}
+          </span>
+          <span class="sha dim mono">{row.commit.shortId}</span>
+        </div>
+      {/if}
     {:else}
       <div class="dim empty">No commits yet</div>
     {/each}
@@ -254,9 +505,12 @@
           </form>
         {/if}
         <div class="message">{details.commit.message.trim()}</div>
-        <div class="dim">
-          {details.commit.author.name} &lt;{details.commit.author.email}&gt; ·
-          {new Date(details.commit.author.time * 1000).toLocaleString()}
+        <div class="dim who">
+          <Avatar name={details.commit.author.name} email={details.commit.author.email} size={22} />
+          <span>
+            {details.commit.author.name} &lt;{details.commit.author.email}&gt; ·
+            {new Date(details.commit.author.time * 1000).toLocaleString()}
+          </span>
         </div>
         <div class="dim mono small">
           {details.commit.id}
@@ -392,18 +646,57 @@
   }
   .ref {
     font-size: 11px;
+    line-height: 16px;
     padding: 0 6px;
     border-radius: 4px;
     border: 1px solid var(--border);
     flex: none;
   }
+  /* Row labels: a main part plus optional attached remote parts, one outline. */
+  .summary .ref {
+    display: inline-flex;
+    align-items: stretch;
+    padding: 0;
+    overflow: hidden;
+  }
+  .ref-main,
+  .ref-remote-part {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+  }
+  .ref-remote-part {
+    border-left: 1px solid rgba(179, 134, 240, 0.45);
+    background: rgba(179, 134, 240, 0.15);
+    color: var(--text-dim);
+    gap: 3px;
+    padding: 0 5px;
+  }
+  .ref-prefix {
+    color: var(--text-dim);
+    margin-right: -4px;
+  }
+  .ab {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--unpushed);
+  }
   .ref-local {
     background: var(--accent-soft);
     border-color: rgba(255, 255, 255, 0.3);
   }
+  /* The checked-out branch: solid, like the current item in a list. */
   .ref-local.head {
     font-weight: 700;
-    background: rgba(255, 255, 255, 0.2);
+    border-color: var(--accent);
+  }
+  .ref-local.head .ref-main {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .ref-local.head .ab {
+    color: #1f5fc4;
   }
   .ref-remote {
     background: rgba(179, 134, 240, 0.15);
@@ -414,6 +707,115 @@
     border-color: #f0a531;
     color: #2a1a00;
     font-weight: 600;
+  }
+  .ref-detached {
+    background: rgba(229, 96, 90, 0.18);
+    border-color: var(--deleted);
+    color: var(--deleted);
+    font-weight: 700;
+  }
+  .row.is-head .text {
+    font-weight: 600;
+    color: #fff;
+  }
+  .row.worktree {
+    cursor: pointer;
+  }
+  .row.worktree .text {
+    font-style: italic;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .count-chip {
+    flex: none;
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: var(--bg-3);
+  }
+  .count-chip.staged {
+    color: var(--added);
+  }
+  .count-chip.modified {
+    color: var(--modified);
+  }
+  .count-chip.added {
+    color: var(--text-dim);
+  }
+  .count-chip.conflicted {
+    color: var(--deleted);
+    font-weight: 600;
+  }
+  .local-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 32px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-2);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .where,
+  .track,
+  .remote {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .where.detached {
+    color: var(--deleted);
+    font-weight: 600;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .chip.push {
+    color: var(--unpushed);
+    border-color: rgba(77, 148, 255, 0.45);
+  }
+  .chip.pull {
+    color: var(--modified);
+    border-color: rgba(227, 179, 65, 0.45);
+  }
+  .chip.ok {
+    color: var(--added);
+  }
+  .chip.changes {
+    color: var(--modified);
+    cursor: pointer;
+  }
+  .chip.changes:hover {
+    border-color: var(--border-hover);
+  }
+  .chip.warn {
+    color: var(--deleted);
+    border-color: rgba(229, 96, 90, 0.45);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .remote {
+    min-width: 0;
+  }
+  .remote-addr {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .tags {
     display: flex;
@@ -473,7 +875,14 @@
     white-space: nowrap;
   }
   .author {
-    width: 140px;
+    width: 160px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+  }
+  .author-name {
     overflow: hidden;
     text-overflow: ellipsis;
   }

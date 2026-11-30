@@ -195,8 +195,12 @@ async fn branches(state: State<'_, AppState>) -> CmdResult<Vec<BranchInfo>> {
 }
 
 #[tauri::command]
-async fn log(state: State<'_, AppState>, limit: Option<usize>) -> CmdResult<Vec<GraphRow>> {
-    with_repo(state, move |r| r.log(limit.unwrap_or(2000))).await
+async fn log(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+    worktree: Option<bool>,
+) -> CmdResult<Vec<GraphRow>> {
+    with_repo(state, move |r| r.log_graph(limit.unwrap_or(2000), worktree.unwrap_or(false))).await
 }
 
 #[tauri::command]

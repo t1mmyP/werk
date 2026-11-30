@@ -4,10 +4,12 @@
   import {
     api,
     errorText,
+    hostIcon,
     type Account,
     type BranchInfo,
     type Environment,
     type GraphRow,
+    type RemoteHost,
     type RepoInfo,
     type StatusEntry,
     type TrackerKind,
@@ -37,6 +39,8 @@
   let status = $state<StatusEntry[]>([]);
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
+  /** The project's remotes with their host icon (history labels and header). */
+  let remotes = $state<RemoteHost[]>([]);
   let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "releases" | "settings">("home");
   /** Item to show when the Pull requests / Issues tab opens (-1: new item form). */
   let trackerOpen = $state<number | null>(null);
@@ -130,11 +134,16 @@
 
   async function refresh() {
     try {
-      const [i, s, b, l] = await Promise.all([api.repoInfo(), api.status(), api.branches(), api.log()]);
+      // The history gets an "Uncommitted changes" row while the working tree is
+      // dirty. Guess from the last status so the reads stay parallel, and ask
+      // again only when that guess turned out wrong.
+      const wasDirty = status.length > 0;
+      const [i, s, b, l] = await Promise.all([api.repoInfo(), api.status(), api.branches(), api.log(undefined, wasDirty)]);
+      const dirty = s.length > 0;
       info = i;
       status = s;
       branches = b;
-      rows = l;
+      rows = dirty === wasDirty ? l : await api.log(undefined, dirty);
     } catch (e) {
       showError(errorText(e));
     }
@@ -177,11 +186,13 @@
         api.projectMeta().catch(() => null),
       ]);
       projectAccount = accounts.find((a) => a.id === view.settings.accountId) ?? null;
+      remotes = view.remotes.map((r) => ({ ...r, icon: hostIcon(r.host, accounts) }));
       // .werk/project.toml wins; the local setting is the pre-.werk fallback.
       displayName = meta?.meta?.name ?? view.settings.displayName;
       projectIcon = meta?.iconPreview ?? null;
     } catch {
       projectAccount = null;
+      remotes = [];
     }
   }
 
@@ -233,6 +244,7 @@
     branches = [];
     rows = [];
     projectAccount = null;
+    remotes = [];
     displayName = null;
     projectIcon = null;
     resetTrackerCounts(null);
@@ -347,7 +359,17 @@
         {:else if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
-          <HistoryView {rows} canPush={info.remotes.length > 0} onChanged={refresh} onError={showError} />
+          <HistoryView
+            {rows}
+            {info}
+            {status}
+            {branches}
+            {remotes}
+            canPush={info.remotes.length > 0}
+            onOpenChanges={() => (tab = "changes")}
+            onChanged={refresh}
+            onError={showError}
+          />
         {:else if tab === "pulls"}
           <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else if tab === "releases"}

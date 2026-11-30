@@ -83,6 +83,10 @@ pub enum RefKind {
 }
 
 /// One row of the history view: the commit plus how to draw its graph cell.
+/// Id of the pseudo commit that stands for the uncommitted changes in the
+/// history graph (see `Repo::log_graph`). Never a valid object id.
+pub const WORKTREE_ID: &str = "WORKTREE";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphRow {

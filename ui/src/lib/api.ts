@@ -65,6 +65,9 @@ export interface Segment {
   color: number;
 }
 
+/** Commit id of the pseudo row for the uncommitted changes (`api.log(_, true)`). */
+export const WORKTREE_ID = "WORKTREE";
+
 export interface GraphRow {
   commit: CommitInfo;
   column: number;
@@ -235,6 +238,29 @@ export function entryOf(a: Pick<Account, "provider" | "host">): ProviderEntry {
   return ENTRIES.find((e) => e.provider === a.provider) ?? ENTRIES[ENTRIES.length - 1];
 }
 
+export type HostIcon = ProviderEntry["icons"][number];
+
+/**
+ * Icon for a remote's host: from the host name for the well-known services,
+ * else from an account on that host (self-hosted GitLab, GitHub Enterprise ...).
+ */
+export function hostIcon(host: string | null, accounts: Pick<Account, "provider" | "host">[] = []): HostIcon {
+  const h = (host ?? "").toLowerCase();
+  if (!h) return "git";
+  if (h === "codeberg.org" || h.includes("forgejo")) return "forgejo";
+  for (const name of ["github", "gitlab", "bitbucket", "gitea"] as const) if (h.includes(name)) return name;
+  const a = accounts.find((a) => a.host.toLowerCase() === h);
+  return a ? entryOf(a).icons[0] : "git";
+}
+
+/** A remote as shown in the history: name, address, host and host icon. */
+export interface RemoteHost {
+  name: string;
+  url: string;
+  host: string | null;
+  icon: HostIcon;
+}
+
 /** Page where the user can create a suitable access token, if known. */
 export function tokenUrl(provider: Provider, host: string): string | null {
   const h = host.trim() || PROVIDERS.find((p) => p.id === provider)?.host;
@@ -262,7 +288,8 @@ export const api = {
   repoInfo: () => invoke<RepoInfo>("repo_info"),
   status: () => invoke<StatusEntry[]>("status"),
   branches: () => invoke<BranchInfo[]>("branches"),
-  log: (limit?: number) => invoke<GraphRow[]>("log", { limit }),
+  /** worktree: the working tree has changes; adds a WORKTREE_ID row on top of HEAD. */
+  log: (limit?: number, worktree = false) => invoke<GraphRow[]>("log", { limit, worktree }),
   commitDetails: (id: string) => invoke<CommitDetails>("commit_details", { id }),
   commitFileDiff: (id: string, path: string) =>
     invoke<FileDiff | null>("commit_file_diff", { id, path }),
