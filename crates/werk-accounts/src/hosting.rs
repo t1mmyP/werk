@@ -81,14 +81,14 @@ pub fn can_invite(provider: Provider) -> bool {
     matches!(provider, Provider::GitHub | Provider::GitLab | Provider::Gitea)
 }
 
-struct Api {
+pub(crate) struct Api {
     agent: ureq::Agent,
     base: String,
     auth: (&'static str, String),
 }
 
 impl Api {
-    fn for_account(account: &Account) -> Result<Self> {
+    pub(crate) fn for_account(account: &Account) -> Result<Self> {
         let token = secrets::get_token(&account.id)?
             .ok_or_else(|| Error::Verify(format!("{} has no token – connect the account first", account.label)))?;
         let host = account.host.trim().trim_end_matches('/');
@@ -120,16 +120,23 @@ impl Api {
         format!("{}{path}", self.base)
     }
 
-    fn get(&self, path: &str) -> Result<Value> {
+    pub(crate) fn get(&self, path: &str) -> Result<Value> {
         let url = self.url(path);
         let resp = self.agent.get(&url).header(self.auth.0, &self.auth.1).header("Accept", "application/json").call();
         Self::finish(&url, resp)
     }
 
-    fn send(&self, method: &str, path: &str, body: Value) -> Result<Value> {
+    pub(crate) fn delete(&self, path: &str) -> Result<Value> {
+        let url = self.url(path);
+        let resp = self.agent.delete(&url).header(self.auth.0, &self.auth.1).header("Accept", "application/json").call();
+        Self::finish(&url, resp)
+    }
+
+    pub(crate) fn send(&self, method: &str, path: &str, body: Value) -> Result<Value> {
         let url = self.url(path);
         let req = match method {
             "PUT" => self.agent.put(&url),
+            "PATCH" => self.agent.patch(&url),
             _ => self.agent.post(&url),
         };
         let resp = req.header(self.auth.0, &self.auth.1).header("Accept", "application/json").send_json(body);
@@ -193,11 +200,11 @@ fn error_message(v: &Value) -> String {
     parts.join(" – ")
 }
 
-fn s(v: &Value, key: &str) -> String {
+pub(crate) fn s(v: &Value, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
 }
 
-fn enc(path: &str) -> String {
+pub(crate) fn enc(path: &str) -> String {
     path.replace('%', "%25").replace('/', "%2F").replace(' ', "%20")
 }
 
@@ -546,7 +553,7 @@ pub struct Collaborator {
     pub pending: bool,
 }
 
-fn opt(v: &Value, key: &str) -> Option<String> {
+pub(crate) fn opt(v: &Value, key: &str) -> Option<String> {
     Some(s(v, key)).filter(|x| !x.is_empty())
 }
 

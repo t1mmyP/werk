@@ -22,6 +22,7 @@
   import StartScreen from "./lib/StartScreen.svelte";
   import StatusBar, { type Activity } from "./lib/StatusBar.svelte";
   import Tabs from "./lib/Tabs.svelte";
+  import TrackerView from "./lib/TrackerView.svelte";
   import WindowControls from "./lib/WindowControls.svelte";
   import { dragRegion, isMac } from "./lib/window";
   import { onSettingsChanged, settingsApi, type SettingsSection } from "./lib/settingsApi";
@@ -33,7 +34,7 @@
   let status = $state<StatusEntry[]>([]);
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
-  let tab = $state<"home" | "changes" | "history" | "settings">("home");
+  let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "settings">("home");
   let showNewProject = $state(false);
   let projectAccount = $state<Account | null>(null);
   let displayName = $state<string | null>(null);
@@ -227,6 +228,8 @@
           { id: "home", label: "Home", icon: "home" },
           { id: "history", label: "History", icon: "history" },
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
+          { id: "pulls", label: "Pull requests", icon: "pr" },
+          { id: "issues", label: "Issues", icon: "issue" },
           { id: "settings", label: "Project settings", icon: "sliders" },
         ]}
         active={tab}
@@ -284,6 +287,10 @@
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
           <HistoryView {rows} onError={showError} />
+        {:else if tab === "pulls"}
+          <TrackerView kind="pull" {info} {branches} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
+        {:else if tab === "issues"}
+          <TrackerView kind="issue" {info} {branches} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else}
           <ProjectSettingsView
             {info}

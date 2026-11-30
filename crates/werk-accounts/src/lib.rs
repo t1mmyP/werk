@@ -18,6 +18,7 @@ pub mod oauth;
 mod remote;
 pub mod secrets;
 mod store;
+pub mod tracker;
 mod verify;
 
 pub use error::{Error, Result};

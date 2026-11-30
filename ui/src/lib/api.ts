@@ -308,6 +308,21 @@ export const api = {
   repoStats: () => invoke<RepoStats>("repo_stats"),
   repoAccess: () => invoke<AccessView>("repo_access"),
   invitePeople: (people: string[], role: Role) => invoke<InviteResult[]>("invite_people", { people, role }),
+  trackerContext: () => invoke<TrackerContext>("tracker_context"),
+  trackerList: (kind: TrackerKind, filter: StateFilter, search?: string) =>
+    invoke<TrackerItem[]>("tracker_list", { kind, filter, search: search || null }),
+  trackerDetail: (kind: TrackerKind, number: number) => invoke<TrackerDetail>("tracker_detail", { kind, number }),
+  trackerComment: (kind: TrackerKind, number: number, body: string) =>
+    invoke<TrackerComment>("tracker_comment", { kind, number, body }),
+  trackerUpdate: (kind: TrackerKind, number: number, patch: TrackerPatch) =>
+    invoke<TrackerItem>("tracker_update", { kind, number, patch }),
+  trackerCreate: (kind: TrackerKind, item: NewTrackerItem) => invoke<TrackerItem>("tracker_create", { kind, item }),
+  trackerMerge: (number: number, method: MergeMethod, deleteBranch: boolean) =>
+    invoke<void>("tracker_merge", { number, method, deleteBranch }),
+  trackerLabels: () => invoke<TrackerLabel[]>("tracker_labels"),
+  trackerSetLabels: (kind: TrackerKind, number: number, labels: string[]) =>
+    invoke<void>("tracker_set_labels", { kind, number, labels }),
+  trackerCheckout: (branch: string) => invoke<void>("tracker_checkout", { branch }),
   projectOverview: (path: string) => invoke<ProjectOverview>("project_overview", { path }),
   setupProject: (path: string) => invoke<ProjectOverview>("setup_project", { path }),
   projectMeta: () => invoke<ProjectMetaView>("project_meta"),
@@ -364,6 +379,86 @@ export interface InviteResult {
   who: string;
   ok: boolean;
   message: string;
+}
+
+// ---- issues and pull requests ----
+
+export type TrackerKind = "issue" | "pull";
+export type StateFilter = "open" | "closed" | "all";
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export interface TrackerContext {
+  status: "ok" | "noRemote" | "noAccount" | "unsupported" | "error";
+  account: Account | null;
+  repo: string | null;
+  host: string | null;
+  webUrl: string | null;
+  defaultBranch: string | null;
+  mergeMethods: MergeMethod[];
+  error: string | null;
+}
+
+export interface TrackerUser {
+  login: string;
+  avatarUrl: string | null;
+  webUrl: string | null;
+}
+
+export interface TrackerLabel {
+  name: string;
+  color: string | null;
+}
+
+export interface TrackerItem {
+  kind: TrackerKind;
+  number: number;
+  title: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  author: TrackerUser | null;
+  /** ISO 8601 */
+  createdAt: string;
+  updatedAt: string;
+  comments: number | null;
+  labels: TrackerLabel[];
+  assignees: TrackerUser[];
+  webUrl: string | null;
+  head: string | null;
+  base: string | null;
+  fromFork: boolean;
+}
+
+export interface TrackerComment {
+  id: string;
+  author: TrackerUser | null;
+  body: string;
+  createdAt: string;
+  webUrl: string | null;
+}
+
+export interface TrackerDetail {
+  item: TrackerItem;
+  body: string;
+  comments: TrackerComment[];
+  mergeable: boolean | null;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  commits: number | null;
+}
+
+export interface TrackerPatch {
+  title?: string;
+  body?: string;
+  state?: "open" | "closed";
+}
+
+export interface NewTrackerItem {
+  title: string;
+  body: string;
+  head?: string | null;
+  base?: string | null;
+  draft?: boolean;
 }
 
 export interface EngineStatus {

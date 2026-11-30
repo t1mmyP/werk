@@ -8,6 +8,7 @@ mod home;
 mod new_project;
 mod project;
 mod settings;
+mod tracker;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -583,6 +584,16 @@ pub fn run() {
             home::repo_stats,
             home::repo_access,
             home::invite_people,
+            tracker::tracker_context,
+            tracker::tracker_list,
+            tracker::tracker_detail,
+            tracker::tracker_comment,
+            tracker::tracker_update,
+            tracker::tracker_create,
+            tracker::tracker_merge,
+            tracker::tracker_labels,
+            tracker::tracker_set_labels,
+            tracker::tracker_checkout,
             project::project_overview,
             project::setup_project,
             project::project_meta,

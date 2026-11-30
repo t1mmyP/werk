@@ -174,39 +174,48 @@ pub struct AccessView {
     error: Option<String>,
 }
 
-struct Target {
-    account: Option<Account>,
-    repo: Option<String>,
-    host: Option<String>,
+pub(crate) struct Target {
+    pub account: Option<Account>,
+    pub repo: Option<String>,
+    pub host: Option<String>,
+    /// Name of the git remote that points at `repo`.
+    pub remote: Option<String>,
 }
 
 /// The hosted repository behind the project and the account to talk to it with:
 /// the project's own account if it fits a remote, else the first matching one.
-fn target(store: &Store, root: &Path) -> CmdResult<Target> {
+pub(crate) fn target(store: &Store, root: &Path) -> CmdResult<Target> {
     let repo = Repo::open(root).map_err(err)?;
     let mut remotes = repo.remote_urls().map_err(err)?;
     // origin first
     remotes.sort_by_key(|(name, _)| name != "origin");
-    let hosted: Vec<(String, String)> = remotes
+    let hosted: Vec<(String, String, String)> = remotes
         .iter()
-        .filter_map(|(_, url)| Some((werk_accounts::host_of_url(url)?, werk_accounts::repo_path_of_url(url)?)))
+        .filter_map(|(name, url)| {
+            Some((werk_accounts::host_of_url(url)?, werk_accounts::repo_path_of_url(url)?, name.clone()))
+        })
         .collect();
-    let Some((first_host, first_repo)) = hosted.first().cloned() else {
-        return Ok(Target { account: None, repo: None, host: None });
+    let Some((first_host, first_repo, first_remote)) = hosted.first().cloned() else {
+        return Ok(Target { account: None, repo: None, host: None, remote: None });
     };
     let settings = store.project(repo.workdir()).map_err(err)?;
     let own = settings.account_id.as_deref().and_then(|id| store.account(id).ok());
     let accounts = store.accounts().map_err(err)?;
     let candidates = own.into_iter().chain(accounts);
     for account in candidates {
-        if let Some((host, path)) = hosted.iter().find(|(h, _)| werk_accounts::hosts_match(&account.host, h)) {
-            return Ok(Target { account: Some(account), repo: Some(path.clone()), host: Some(host.clone()) });
+        if let Some((host, path, remote)) = hosted.iter().find(|(h, _, _)| werk_accounts::hosts_match(&account.host, h)) {
+            return Ok(Target {
+                account: Some(account),
+                repo: Some(path.clone()),
+                host: Some(host.clone()),
+                remote: Some(remote.clone()),
+            });
         }
     }
-    Ok(Target { account: None, repo: Some(first_repo), host: Some(first_host) })
+    Ok(Target { account: None, repo: Some(first_repo), host: Some(first_host), remote: Some(first_remote) })
 }
 
-fn web_url(account: &Account, host: &str, repo: &str) -> Option<String> {
+pub(crate) fn web_url(account: &Account, host: &str, repo: &str) -> Option<String> {
     match account.provider {
         Provider::Generic => None,
         Provider::Bitbucket => Some(format!("https://bitbucket.org/{repo}")),
