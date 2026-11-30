@@ -48,9 +48,11 @@
         {#each shown as r (r.kind + r.name)}
           <tr class={r.status ?? ""}>
             <td class="name">
-              <span class="sign">{r.status ? SIGN[r.status] : ""}</span>
-              <span>{r.name === "Parent" && r.kind === "parent" ? "Parent material" : r.name}</span>
-              <span class="kind dim">{r.kind === "parent" ? "" : KIND[r.kind]}</span>
+              <div class="name-cell">
+                <span class="sign">{r.status ? SIGN[r.status] : ""}</span>
+                <span class="pname" title={r.name}>{r.kind === "parent" ? "Parent material" : r.name}</span>
+                {#if r.kind !== "parent"}<span class="ptype">{KIND[r.kind]}</span>{/if}
+              </div>
             </td>
             {#if !single}<td class="value before">{@render value(r.before)}</td>{/if}
             <td class="value after">{@render value(r.after)}</td>
@@ -69,7 +71,7 @@
   {:else}
     {@const color = swatch(v)}
     {#if color}<span class="swatch" style="background: {color}"></span>{/if}
-    <span class="mono" title={v}>{assetName(v)}</span>
+    <span class="mono val" title={v}>{assetName(v)}</span>
   {/if}
 {/snippet}
 
@@ -116,25 +118,36 @@
   td {
     padding: 4px 8px;
     border-bottom: 1px solid var(--border);
-    vertical-align: top;
+    vertical-align: middle;
     overflow-wrap: anywhere;
   }
-  .name {
-    width: 38%;
+  td.value {
+    border-left: 1px solid var(--border);
   }
-  td.name {
+  th.name {
+    width: 40%;
+  }
+  .name-cell {
     display: flex;
     gap: 6px;
     align-items: baseline;
+    min-width: 0;
+  }
+  .pname {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .sign {
     width: 10px;
     flex: none;
   }
-  .kind {
-    margin-left: auto;
+  .ptype {
+    flex: none;
     font-size: 11px;
-    white-space: nowrap;
+    color: var(--text-dim);
   }
   tr.added .sign {
     color: var(--added);
