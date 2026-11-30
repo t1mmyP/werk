@@ -2,8 +2,10 @@
   import {
     api,
     errorText,
+    NEW_RELEASE,
     relativeTime,
     type AccessView,
+    type Release,
     type RepoInfo,
     type TrackerItem,
     type TrackerKind,
@@ -16,20 +18,24 @@
     info,
     access,
     onOpen,
+    onOpenRelease,
     onManageAccounts,
   }: {
     info: RepoInfo;
     /** null while the home page is still asking the host. */
     access: AccessView | null;
     onOpen: (kind: TrackerKind, number: number | null) => void;
+    onOpenRelease: (id: string | null) => void;
     onManageAccounts: () => void;
   } = $props();
 
   const SHOWN = 6;
 
-  let tab = $state<TrackerKind>("pull");
+  type Tab = TrackerKind | "release";
+  let tab = $state<Tab>("pull");
   let lists = $state<Record<TrackerKind, TrackerItem[] | null>>({ pull: null, issue: null });
-  let errors = $state<Record<TrackerKind, string | null>>({ pull: null, issue: null });
+  let releases = $state<Release[] | null>(null);
+  let errors = $state<Record<Tab, string | null>>({ pull: null, issue: null, release: null });
   let loading = $state(false);
 
   const supported = $derived(
@@ -44,13 +50,17 @@
 
   async function load() {
     loading = true;
-    errors = { pull: null, issue: null };
+    errors = { pull: null, issue: null, release: null };
     const one = (kind: TrackerKind) =>
       api.trackerList(kind, "open").then(
         (items) => (lists[kind] = items),
         (e) => ((lists[kind] = null), (errors[kind] = errorText(e))),
       );
-    await Promise.all([one("pull"), one("issue")]);
+    const rel = api.releaseList().then(
+      (r) => (releases = r),
+      (e) => ((releases = null), (errors.release = errorText(e))),
+    );
+    await Promise.all([one("pull"), one("issue"), rel]);
     loading = false;
   }
 
@@ -59,16 +69,19 @@
     return Number.isNaN(t) ? 0 : t / 1000;
   }
 
-  const items = $derived(lists[tab]);
-  const noun = $derived(tab === "pull" ? "pull requests" : "issues");
-  const count = (k: TrackerKind) => lists[k]?.length ?? null;
+  const items = $derived(tab === "release" ? null : lists[tab]);
+  const noun = $derived(tab === "pull" ? "pull requests" : tab === "issue" ? "issues" : "releases");
+  const count = (k: Tab) => (k === "release" ? null : (lists[k]?.length ?? null));
+  /** The tracker kind of the pull request / issue tabs. */
+  const kind = $derived<TrackerKind>(tab === "issue" ? "issue" : "pull");
+  const loaded = $derived(tab === "release" ? releases : items);
 </script>
 
 <section class="card">
   <div class="head">
     <div class="tabs" role="tablist">
-      {#each [["pull", "Pull requests", "pr"], ["issue", "Issues", "issue"]] as const as [id, label, icon] (id)}
-        <button role="tab" aria-selected={tab === id} class:active={tab === id} onclick={() => (tab = id)}>
+      {#each [["pull", "PRs", "pr", "Pull requests"], ["issue", "Issues", "issue", "Issues"], ["release", "Releases", "release", "Releases"]] as const as [id, label, icon, full] (id)}
+        <button role="tab" aria-selected={tab === id} class:active={tab === id} title={full} onclick={() => (tab = id)}>
           <Icon name={icon} size={14} />
           <span>{label}</span>
           {#if count(id) != null}<span class="count">{count(id)! >= 50 ? "50+" : count(id)}</span>{/if}
@@ -96,13 +109,41 @@
     <p class="dim pad">werk. shows {noun} for GitHub, GitLab and Gitea.</p>
   {:else if errors[tab]}
     <p class="err pad">{errors[tab]}</p>
-  {:else if !items}
+  {:else if !loaded}
     <p class="dim pad">Loading…</p>
-  {:else}
+  {:else if tab === "release"}
+    <ul>
+      {#each (releases ?? []).slice(0, SHOWN) as r (r.id)}
+        <li>
+          <button class="row" onclick={() => onOpenRelease(r.id)} title={r.name}>
+            <span class="ico" class:draft={r.draft || !r.latest} class:pre={r.prerelease}><Icon name="release" size={14} /></span>
+            <span class="main">
+              <span class="title">{r.name}</span>
+              <span class="meta dim">
+                <span class="mono">{r.tag}</span> · {r.draft ? "draft" : relativeTime(secs(r.publishedAt ?? r.createdAt))}
+                {#if r.latest}<span class="tag latest">Latest</span>{/if}
+                {#if r.prerelease}<span class="tag pre">Pre-release</span>{/if}
+                {#if r.draft}<span class="tag">Draft</span>{/if}
+              </span>
+            </span>
+          </button>
+        </li>
+      {:else}
+        <li class="none dim">No releases yet.</li>
+      {/each}
+    </ul>
+    <div class="foot">
+      <button class="link" onclick={() => onOpenRelease(null)}>
+        {(releases?.length ?? 0) > SHOWN ? `All ${releases!.length} releases` : "Open Releases"} →
+      </button>
+      <span class="spacer"></span>
+      <button class="ghost new" onclick={() => onOpenRelease(NEW_RELEASE)}><Icon name="plus" size={12} /> New</button>
+    </div>
+  {:else if items}
     <ul>
       {#each items.slice(0, SHOWN) as it (it.number)}
         <li>
-          <button class="row" onclick={() => onOpen(tab, it.number)} title={it.title}>
+          <button class="row" onclick={() => onOpen(kind, it.number)} title={it.title}>
             <span class="ico" class:draft={it.draft}><Icon name={tab === "pull" ? "pr" : "issue"} size={14} /></span>
             <span class="main">
               <span class="title">{it.title}</span>
@@ -121,11 +162,11 @@
       {/each}
     </ul>
     <div class="foot">
-      <button class="link" onclick={() => onOpen(tab, null)}>
+      <button class="link" onclick={() => onOpen(kind, null)}>
         {items.length > SHOWN ? `All ${items.length >= 50 ? "50+" : items.length} open ${noun}` : `Open ${noun === "issues" ? "Issues" : "Pull requests"}`} →
       </button>
       <span class="spacer"></span>
-      <button class="ghost new" onclick={() => onOpen(tab, -1)}><Icon name="plus" size={12} /> New</button>
+      <button class="ghost new" onclick={() => onOpen(kind, -1)}><Icon name="plus" size={12} /> New</button>
     </div>
   {/if}
 </section>
@@ -158,6 +199,7 @@
     background: none;
     font-weight: 600;
     color: var(--text-dim);
+    white-space: nowrap;
   }
   .tabs button::after {
     content: "";
@@ -252,6 +294,17 @@
   }
   .ico.draft {
     color: var(--text-dim);
+  }
+  .ico.pre {
+    color: var(--modified);
+  }
+  .tag.latest {
+    color: var(--added);
+    border-color: color-mix(in srgb, var(--added) 55%, transparent);
+  }
+  .tag.pre {
+    color: var(--modified);
+    border-color: color-mix(in srgb, var(--modified) 55%, transparent);
   }
   .main {
     flex: 1;

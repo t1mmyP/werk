@@ -143,7 +143,7 @@ pub fn merge_methods(provider: Provider) -> Vec<MergeMethod> {
     }
 }
 
-fn api(account: &Account) -> Result<Api> {
+pub(crate) fn api(account: &Account) -> Result<Api> {
     if !supports(account.provider) {
         return Err(Error::Verify(format!("issues and pull requests are not available for {}", account.provider.label())));
     }
@@ -151,7 +151,7 @@ fn api(account: &Account) -> Result<Api> {
 }
 
 /// Percent-encodes a query value.
-fn q(value: &str) -> String {
+pub(crate) fn q(value: &str) -> String {
     let mut out = String::new();
     for b in value.bytes() {
         match b {
@@ -162,11 +162,11 @@ fn q(value: &str) -> String {
     out
 }
 
-fn u(v: &Value, key: &str) -> Option<u64> {
+pub(crate) fn u(v: &Value, key: &str) -> Option<u64> {
     v.get(key).and_then(|x| x.as_u64().or_else(|| x.as_str().and_then(|s| s.trim_end_matches('+').parse().ok())))
 }
 
-fn b(v: &Value, key: &str) -> bool {
+pub(crate) fn b(v: &Value, key: &str) -> bool {
     v.get(key).and_then(|x| x.as_bool()).unwrap_or(false)
 }
 
@@ -177,7 +177,7 @@ fn color(c: &str) -> Option<String> {
 
 // ---- parsing ---------------------------------------------------------------------
 
-fn user(provider: Provider, v: &Value) -> Option<User> {
+pub(crate) fn user(provider: Provider, v: &Value) -> Option<User> {
     if !v.is_object() {
         return None;
     }
@@ -291,7 +291,7 @@ fn comment(provider: Provider, v: &Value) -> Comment {
 // ---- paths ------------------------------------------------------------------------
 
 /// GitHub/Gitea: `/repos/{repo}`, GitLab: `/projects/{id}`.
-fn root(provider: Provider, repo: &str) -> String {
+pub(crate) fn root(provider: Provider, repo: &str) -> String {
     match provider {
         Provider::GitLab => format!("/projects/{}", enc(repo)),
         _ => format!("/repos/{repo}"),

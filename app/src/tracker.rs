@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use tauri::State;
+use werk_accounts::releases::{self, GeneratedNotes, Release, ReleaseInput};
 use werk_accounts::tracker::{self, Comment, Detail, Item, Kind, Label, MergeMethod, NewItem, Patch, StateFilter};
 use werk_accounts::{Account, Store};
 
@@ -20,6 +21,10 @@ pub struct TrackerContext {
     web_url: Option<String>,
     default_branch: Option<String>,
     merge_methods: Vec<MergeMethod>,
+    /// Releases: the host knows drafts and pre-releases (not GitLab).
+    release_drafts: bool,
+    /// Releases: the host can write notes from merged pull requests (GitHub).
+    generate_notes: bool,
     error: Option<String>,
 }
 
@@ -49,6 +54,8 @@ pub async fn tracker_context(state: State<'_, AppState>) -> CmdResult<TrackerCon
             web_url: None,
             default_branch: None,
             merge_methods: vec![],
+            release_drafts: false,
+            generate_notes: false,
             error: None,
         };
         let (Some(repo), Some(host)) = (t.repo, t.host) else {
@@ -66,6 +73,8 @@ pub async fn tracker_context(state: State<'_, AppState>) -> CmdResult<TrackerCon
             ctx.status = "noAccount";
         } else {
             ctx.merge_methods = tracker::merge_methods(account.provider);
+            ctx.release_drafts = releases::supports_drafts(account.provider);
+            ctx.generate_notes = releases::can_generate_notes(account.provider);
             match tracker::default_branch(&account, &repo) {
                 Ok(b) => ctx.default_branch = b,
                 Err(e) => {
@@ -163,6 +172,64 @@ pub async fn tracker_checkout(state: State<'_, AppState>, branch: String) -> Cmd
         } else {
             cli.checkout_remote(&format!("{remote}/{branch}")).map_err(err)
         }
+    })
+    .await
+}
+
+// ---- releases ----------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn release_list(state: State<'_, AppState>) -> CmdResult<Vec<Release>> {
+    run(&state, |a, r| releases::list(a, r)).await
+}
+
+#[tauri::command]
+pub async fn release_create(state: State<'_, AppState>, release: ReleaseInput) -> CmdResult<Release> {
+    run(&state, move |a, r| releases::create(a, r, &release)).await
+}
+
+#[tauri::command]
+pub async fn release_update(state: State<'_, AppState>, id: String, release: ReleaseInput) -> CmdResult<Release> {
+    run(&state, move |a, r| releases::update(a, r, &id, &release)).await
+}
+
+#[tauri::command]
+pub async fn release_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    run(&state, move |a, r| releases::delete(a, r, &id)).await
+}
+
+#[tauri::command]
+pub async fn release_generate_notes(
+    state: State<'_, AppState>,
+    tag: String,
+    target: Option<String>,
+    previous: Option<String>,
+) -> CmdResult<GeneratedNotes> {
+    run(&state, move |a, r| releases::generate_notes(a, r, &tag, target.as_deref(), previous.as_deref())).await
+}
+
+/// Tags in the local repository, newest first (by the tagged commit's time).
+#[tauri::command]
+pub async fn local_tags(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+    let root = current_repo(&state)?;
+    blocking(move || {
+        let repo = werk_git::Repo::open(&root).map_err(err)?;
+        let git = repo.git2();
+        let names = git.tag_names(None).map_err(err)?;
+        let mut tags: Vec<(i64, String)> = names
+            .iter()
+            .flatten()
+            .map(|name| {
+                let time = git
+                    .revparse_single(&format!("refs/tags/{name}"))
+                    .and_then(|o| o.peel_to_commit())
+                    .map(|c| c.time().seconds())
+                    .unwrap_or(0);
+                (time, name.to_string())
+            })
+            .collect();
+        tags.sort_by(|a, b| b.cmp(a));
+        Ok(tags.into_iter().map(|(_, n)| n).collect())
     })
     .await
 }

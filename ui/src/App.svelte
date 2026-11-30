@@ -24,6 +24,7 @@
   import StatusBar, { type Activity } from "./lib/StatusBar.svelte";
   import Tabs from "./lib/Tabs.svelte";
   import TrackerView from "./lib/TrackerView.svelte";
+  import ReleasesView from "./lib/ReleasesView.svelte";
   import WindowControls from "./lib/WindowControls.svelte";
   import { dragRegion, isMac } from "./lib/window";
   import { onSettingsChanged, settingsApi, type SettingsSection } from "./lib/settingsApi";
@@ -35,9 +36,11 @@
   let status = $state<StatusEntry[]>([]);
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
-  let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "settings">("home");
+  let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "releases" | "settings">("home");
   /** Item to show when the Pull requests / Issues tab opens (-1: new item form). */
   let trackerOpen = $state<number | null>(null);
+  /** Release to show when the Releases tab opens (NEW_RELEASE: new release form). */
+  let releaseOpen = $state<string | null>(null);
   let showNewProject = $state(false);
   let projectAccount = $state<Account | null>(null);
   let displayName = $state<string | null>(null);
@@ -202,6 +205,11 @@
     tab = kind === "pull" ? "pulls" : "issues";
   }
 
+  function openRelease(id: string | null) {
+    releaseOpen = id;
+    tab = "releases";
+  }
+
   async function projectCreated(path: string) {
     showNewProject = false;
     await openPath(path);
@@ -238,10 +246,11 @@
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
           { id: "pulls", label: "Pull requests", icon: "pr" },
           { id: "issues", label: "Issues", icon: "issue" },
+          { id: "releases", label: "Releases", icon: "release" },
           { id: "settings", label: "Project settings", icon: "sliders" },
         ]}
         active={tab}
-        onSelect={(t) => ((tab = t), (trackerOpen = null))}
+        onSelect={(t) => ((tab = t), (trackerOpen = null), (releaseOpen = null))}
       />
       <span class="spacer"></span>
       <div class="sync btn-group" role="group" aria-label="Sync with remote">
@@ -290,13 +299,15 @@
       />
       <main>
         {#if tab === "home"}
-          <HomeView {info} onManageAccounts={() => openSettings("accounts")} onOpenTracker={openTracker} />
+          <HomeView {info} onManageAccounts={() => openSettings("accounts")} onOpenTracker={openTracker} onOpenRelease={openRelease} />
         {:else if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
           <HistoryView {rows} onError={showError} />
         {:else if tab === "pulls"}
           <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
+        {:else if tab === "releases"}
+          <ReleasesView {info} {branches} open={releaseOpen} onManageAccounts={() => openSettings("accounts")} />
         {:else if tab === "issues"}
           <TrackerView kind="issue" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else}

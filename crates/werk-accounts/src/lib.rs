@@ -15,6 +15,7 @@ pub mod helper;
 pub mod hosting;
 mod model;
 pub mod oauth;
+pub mod releases;
 mod remote;
 pub mod secrets;
 mod store;

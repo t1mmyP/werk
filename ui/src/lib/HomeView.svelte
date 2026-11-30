@@ -23,11 +23,14 @@
     info,
     onManageAccounts,
     onOpenTracker,
+    onOpenRelease,
   }: {
     info: RepoInfo;
     onManageAccounts: () => void;
     /** Opens the Pull requests / Issues tab; number: item to show, -1 for a new one. */
     onOpenTracker: (kind: TrackerKind, number: number | null) => void;
+    /** Opens the Releases tab; id: release to show, NEW_RELEASE for a new one. */
+    onOpenRelease: (id: string | null) => void;
   } = $props();
 
   let readme = $state<Readme | null | undefined>(undefined);
@@ -202,7 +205,7 @@
     </section>
 
     <aside class="side">
-      <TrackerWidget {info} {access} onOpen={onOpenTracker} {onManageAccounts} />
+      <TrackerWidget {info} {access} onOpen={onOpenTracker} {onOpenRelease} {onManageAccounts} />
 
       <section class="card">
         <div class="card-title">

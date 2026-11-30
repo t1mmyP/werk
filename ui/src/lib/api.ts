@@ -323,6 +323,13 @@ export const api = {
   trackerSetLabels: (kind: TrackerKind, number: number, labels: string[]) =>
     invoke<void>("tracker_set_labels", { kind, number, labels }),
   trackerCheckout: (branch: string) => invoke<void>("tracker_checkout", { branch }),
+  releaseList: () => invoke<Release[]>("release_list"),
+  releaseCreate: (release: ReleaseInput) => invoke<Release>("release_create", { release }),
+  releaseUpdate: (id: string, release: ReleaseInput) => invoke<Release>("release_update", { id, release }),
+  releaseDelete: (id: string) => invoke<void>("release_delete", { id }),
+  releaseGenerateNotes: (tag: string, target: string | null, previous: string | null) =>
+    invoke<{ name: string; body: string }>("release_generate_notes", { tag, target, previous }),
+  localTags: () => invoke<string[]>("local_tags"),
   projectOverview: (path: string) => invoke<ProjectOverview>("project_overview", { path }),
   setupProject: (path: string) => invoke<ProjectOverview>("setup_project", { path }),
   projectMeta: () => invoke<ProjectMetaView>("project_meta"),
@@ -395,6 +402,10 @@ export interface TrackerContext {
   webUrl: string | null;
   defaultBranch: string | null;
   mergeMethods: MergeMethod[];
+  /** Releases: drafts and pre-releases exist on this host (not GitLab). */
+  releaseDrafts: boolean;
+  /** Releases: the host can write notes from merged pull requests (GitHub). */
+  generateNotes: boolean;
   error: string | null;
 }
 
@@ -459,6 +470,44 @@ export interface NewTrackerItem {
   head?: string | null;
   base?: string | null;
   draft?: boolean;
+}
+
+/** Release "id" that opens the new-release form (git forbids ":" in tag names). */
+export const NEW_RELEASE = ":new";
+
+export interface ReleaseAsset {
+  name: string;
+  size: number | null;
+  downloads: number | null;
+  url: string;
+  /** Generated source archive rather than an uploaded file. */
+  source: boolean;
+}
+
+export interface Release {
+  /** GitHub/Gitea: numeric id; GitLab: the tag. */
+  id: string;
+  tag: string;
+  name: string;
+  body: string;
+  draft: boolean;
+  prerelease: boolean;
+  latest: boolean;
+  createdAt: string;
+  publishedAt: string | null;
+  author: TrackerUser | null;
+  webUrl: string | null;
+  target: string | null;
+  assets: ReleaseAsset[];
+}
+
+export interface ReleaseInput {
+  tag: string;
+  target: string | null;
+  name: string;
+  body: string;
+  draft: boolean;
+  prerelease: boolean;
 }
 
 export interface EngineStatus {
