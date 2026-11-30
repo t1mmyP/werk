@@ -10,6 +10,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 werk-project.workspace = true
+flate2 = "1"
+tar = "0.4"
 uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]

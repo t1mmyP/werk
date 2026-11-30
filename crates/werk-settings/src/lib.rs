@@ -16,6 +16,7 @@
 mod builtin;
 mod error;
 pub mod install;
+pub mod presets;
 mod model;
 pub mod scaffold;
 mod store;

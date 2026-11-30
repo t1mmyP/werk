@@ -3,3 +3,4 @@ schema = 1
 
 [project]
 name = "werk."
+icon = "app/icons/128x128@2x.png"

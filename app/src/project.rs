@@ -372,8 +372,24 @@ pub struct EngineStatus {
 }
 
 fn project_engine(root: &Path) -> Option<Engine> {
-    let file = werk_project::load(root).ok().flatten();
-    file.and_then(|f| f.engine).or_else(|| werk_project::detect(root)).filter(|e| e.kind != EngineKind::Generic)
+    let saved = werk_project::load(root).ok().flatten().and_then(|f| f.engine);
+    let engine = match saved {
+        // A saved entry may lack the project file (repo set up from a template
+        // before the .uproject existed) or point at one that was moved/renamed.
+        // Fill it from the engine's own files, else the editor opens without a project.
+        Some(mut e) => {
+            let stale = e.project_file.as_deref().is_none_or(|f| !root.join(f).exists());
+            if stale {
+                if let Some(found) = werk_project::detect(root).filter(|d| d.kind == e.kind) {
+                    e.project_file = found.project_file;
+                    e.version = e.version.or(found.version);
+                }
+            }
+            Some(e)
+        }
+        None => werk_project::detect(root),
+    };
+    engine.filter(|e| e.kind != EngineKind::Generic)
 }
 
 fn engine_status(settings: &werk_settings::SettingsStore, root: &Path) -> CmdResult<EngineStatus> {
@@ -429,7 +445,12 @@ pub async fn launch_project(state: State<'_, AppState>, installation_id: Option<
         }
         .ok_or("No matching installation – add it under Settings → Programs.")?;
 
-        let target = engine.project_file.as_deref().map(|f| root.join(f)).unwrap_or_else(|| root.clone());
+        // Join component-wise so the path has native separators throughout.
+        let target = engine
+            .project_file
+            .as_deref()
+            .map(|f| f.split('/').filter(|p| !p.is_empty() && *p != ".").fold(root.clone(), |p, c| p.join(c)))
+            .unwrap_or_else(|| root.clone());
         let folder = if target.is_file() { target.parent().unwrap_or(&root).to_path_buf() } else { target.clone() };
         let args: Vec<std::ffi::OsString> = match engine.kind {
             EngineKind::Unity => vec!["-projectPath".into(), folder.clone().into()],

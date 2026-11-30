@@ -12,7 +12,9 @@ use tauri::{AppHandle, Emitter, State};
 use werk_accounts::hosting::{self, HostedRepo, InviteResult, NewRepo, Role};
 use werk_accounts::{Account, ProjectSettings, Store};
 use werk_git::{GitCli, Repo};
+use werk_settings::presets;
 use werk_settings::scaffold::{self, Vars};
+use werk_settings::EngineKind;
 use werk_settings::SettingsStore;
 
 use crate::{blocking, err, AppState, CmdResult};
@@ -47,6 +49,9 @@ pub struct NewProjectRequest {
     /// Installation of the template's program (for version + engine project creation).
     #[serde(default)]
     installation_id: Option<String>,
+    /// Engine preset the engine project starts from (`engine_presets`); `None` = the template's own setup.
+    #[serde(default)]
+    preset_id: Option<String>,
     /// Account the project uses (commit identity, credentials). Required for `remote`.
     #[serde(default)]
     account_id: Option<String>,
@@ -107,6 +112,46 @@ pub async fn check_project_target(parent_dir: String, folder_name: String) -> Cm
     .await
 }
 
+fn installation_exe(settings: &SettingsStore, kind: EngineKind, installation_id: Option<&str>) -> CmdResult<Option<PathBuf>> {
+    let Some(id) = installation_id else { return Ok(None) };
+    let program = settings.program(kind, true).map_err(err)?;
+    Ok(program.installations.into_iter().find(|i| i.id == id).map(|i| PathBuf::from(i.path)))
+}
+
+/// Starting points the chosen installation offers (Unreal/Unity templates, Blank).
+#[tauri::command]
+pub async fn engine_presets(
+    state: State<'_, AppState>,
+    kind: EngineKind,
+    installation_id: Option<String>,
+) -> CmdResult<Vec<presets::EnginePreset>> {
+    let settings = state.settings.clone();
+    blocking(move || {
+        let exe = installation_exe(&settings, kind, installation_id.as_deref())?;
+        Ok(presets::list(kind, exe.as_deref()))
+    })
+    .await
+}
+
+/// Preview image of an engine preset as a data URL.
+#[tauri::command]
+pub async fn engine_preset_thumbnail(
+    state: State<'_, AppState>,
+    kind: EngineKind,
+    installation_id: Option<String>,
+    preset_id: String,
+) -> CmdResult<Option<String>> {
+    use base64::Engine as _;
+    let settings = state.settings.clone();
+    blocking(move || {
+        let exe = installation_exe(&settings, kind, installation_id.as_deref())?;
+        let Some(path) = presets::thumbnail(kind, exe.as_deref(), &preset_id) else { return Ok(None) };
+        let bytes = std::fs::read(path).map_err(err)?;
+        Ok(Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+    })
+    .await
+}
+
 /// "Moon Fall" -> "moon-fall", as used for folder and repository names.
 #[tauri::command]
 pub fn project_slug(name: String) -> String {
@@ -150,7 +195,8 @@ fn run(app: &AppHandle, store: &Store, settings: &SettingsStore, req: NewProject
     let mut warnings = Vec::new();
 
     // 1. Folder from template (incl. engine project).
-    let engine_note = if template.create_engine_project && template.program == werk_project::EngineKind::Unity {
+    let preset = req.preset_id.as_deref().filter(|p| !p.is_empty());
+    let engine_note = if (template.create_engine_project || preset.is_some()) && template.program == werk_project::EngineKind::Unity {
         " – Unity is creating the project, this can take a few minutes"
     } else {
         ""
@@ -158,7 +204,7 @@ fn run(app: &AppHandle, store: &Store, settings: &SettingsStore, req: NewProject
     report.send("folder", "running", format!("Creating {}{engine_note}", root.display()));
     let vars = Vars::new(&name, template.program, installation.as_ref().and_then(|i| i.version.clone()));
     let exe = installation.as_ref().map(|i| PathBuf::from(&i.path));
-    let built = scaffold::scaffold(&root, &template, &program, &vars, exe.as_deref()).map_err(|e| {
+    let built = scaffold::scaffold(&root, &template, &program, &vars, exe.as_deref(), preset).map_err(|e| {
         report.send("folder", "failed", e.to_string());
         e.to_string()
     })?;
