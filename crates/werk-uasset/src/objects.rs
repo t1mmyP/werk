@@ -137,14 +137,14 @@ impl Resolver<'_> {
     pub fn name(&self, index: i32) -> Option<&str> {
         match index {
             0 => None,
-            i if i < 0 => self.imports.get((-i - 1) as usize).map(|o| o.name.as_str()),
+            i if i < 0 => self.imports.get(i.unsigned_abs() as usize - 1).map(|o| o.name.as_str()),
             i => self.exports.get((i - 1) as usize).map(|o| o.name.as_str()),
         }
     }
 
     fn outer(&self, index: i32) -> i32 {
         match index {
-            i if i < 0 => self.imports.get((-i - 1) as usize).map_or(0, |o| o.outer),
+            i if i < 0 => self.imports.get(i.unsigned_abs() as usize - 1).map_or(0, |o| o.outer),
             i if i > 0 => self.exports.get((i - 1) as usize).map_or(0, |o| o.outer),
             _ => 0,
         }

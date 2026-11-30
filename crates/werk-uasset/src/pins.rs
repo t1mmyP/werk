@@ -195,7 +195,7 @@ fn object(r: &mut Reader, ctx: &Ctx) -> Result<Option<String>> {
     if i == 0 {
         return Ok(None);
     }
-    if i > 0 && i as usize > ctx.res.exports.len() || i < 0 && (-i) as usize > ctx.res.imports.len() {
+    if i > 0 && i as usize > ctx.res.exports.len() || i < 0 && i.unsigned_abs() as usize > ctx.res.imports.len() {
         return Err(Error::Malformed(format!("object index {i}")));
     }
     Ok(Some(ctx.res.path(i)))
