@@ -56,6 +56,46 @@ pub struct ProjectOverview {
     missing: bool,
     /// The project file exists but could not be read.
     error: Option<String>,
+    /// Pinned to the top of the start screen.
+    favorite: bool,
+    /// Listed under "Archived".
+    archived: bool,
+    /// The `origin` remote (else the first one).
+    origin: Option<OriginView>,
+    /// The werk. account assigned to the project.
+    account: Option<AccountRef>,
+    /// Commit identity git resolves for the repository (local > global config),
+    /// shown when no account is assigned.
+    git_user: Option<GitUser>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginView {
+    /// Remote name, usually `origin`.
+    name: String,
+    url: String,
+    /// e.g. `github.com`; `None` for local paths.
+    host: Option<String>,
+    /// e.g. `owner/repo`.
+    repo: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRef {
+    id: String,
+    label: String,
+    provider: werk_accounts::Provider,
+    host: String,
+    username: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitUser {
+    name: Option<String>,
+    email: Option<String>,
 }
 
 fn folder_name(path: &Path) -> String {
@@ -91,7 +131,15 @@ fn overview(store: &Store, path: &Path) -> ProjectOverview {
         branch: None,
         missing: !path.is_dir(),
         error: None,
+        favorite: false,
+        archived: false,
+        origin: None,
+        account: None,
+        git_user: None,
     };
+    let settings = store.project(path).unwrap_or_default();
+    view.favorite = settings.favorite;
+    view.archived = settings.archived;
     if view.missing {
         return view;
     }
@@ -110,19 +158,74 @@ fn overview(store: &Store, path: &Path) -> ProjectOverview {
             view.detected_version = found.version.clone();
         }
     }
-    let local_name = store.project(path).ok().and_then(|s| s.display_name);
-    view.name = file.as_ref().and_then(|f| f.project.name.clone()).or(local_name);
+    view.name = file.as_ref().and_then(|f| f.project.name.clone()).or(settings.display_name.clone());
     view.icon = werk_project::find_icon(path, file.as_ref(), engine.as_ref()).and_then(|p| icon_data_url(&p));
     view.configured = file.is_some();
     view.engine = engine.map(Into::into);
-    view.branch = Repo::open(path).ok().and_then(|r| r.info().ok()).and_then(|i| i.head_branch);
+    view.account = settings.account_id.as_deref().and_then(|id| store.account(id).ok()).map(|a| AccountRef {
+        id: a.id,
+        label: a.label,
+        provider: a.provider,
+        host: a.host,
+        username: a.username,
+    });
+    if let Ok(repo) = Repo::open(path) {
+        view.branch = repo.info().ok().and_then(|i| i.head_branch);
+        view.origin = origin(&repo);
+        if view.account.is_none() {
+            let config = repo.git2().config().ok();
+            let get = |key: &str| {
+                config.as_ref().and_then(|c| c.get_string(key).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+            };
+            let (name, email) = (get("user.name"), get("user.email"));
+            if name.is_some() || email.is_some() {
+                view.git_user = Some(GitUser { name, email });
+            }
+        }
+    }
     view
+}
+
+fn origin(repo: &Repo) -> Option<OriginView> {
+    let mut remotes = repo.remote_urls().ok()?;
+    remotes.sort_by_key(|(name, _)| name != "origin");
+    let (name, url) = remotes.into_iter().find(|(_, url)| !url.is_empty())?;
+    Some(OriginView {
+        host: werk_accounts::host_of_url(&url),
+        repo: werk_accounts::repo_path_of_url(&url),
+        name,
+        url,
+    })
 }
 
 #[tauri::command]
 pub async fn project_overview(state: State<'_, AppState>, path: String) -> CmdResult<ProjectOverview> {
     let store = state.store.clone();
     blocking(move || Ok(overview(&store, Path::new(&path)))).await
+}
+
+/// Pins a project to the top of the start screen and/or moves it to (or out
+/// of) the archived section. `None` leaves a flag as it is.
+#[tauri::command]
+pub async fn set_project_flags(
+    state: State<'_, AppState>,
+    path: String,
+    favorite: Option<bool>,
+    archived: Option<bool>,
+) -> CmdResult<()> {
+    let store = state.store.clone();
+    blocking(move || {
+        let path = Path::new(&path);
+        let mut settings = store.project(path).map_err(err)?;
+        if let Some(f) = favorite {
+            settings.favorite = f;
+        }
+        if let Some(a) = archived {
+            settings.archived = a;
+        }
+        store.save_project(path, &settings).map_err(err)
+    })
+    .await
 }
 
 /// Creates `.werk/project.toml` from detection, or refreshes the engine entry of

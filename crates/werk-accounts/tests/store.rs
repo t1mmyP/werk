@@ -2,6 +2,26 @@ use std::path::Path;
 
 use werk_accounts::{Account, ProjectSettings, Provider, Store};
 
+#[test]
+fn project_flags_are_optional_and_persist() {
+    // projects.json written before favorites/archiving existed still loads.
+    let old: ProjectSettings = serde_json::from_str(r#"{"accountId":"a1","displayName":"Game"}"#).unwrap();
+    assert!(!old.favorite && !old.archived);
+    // Unset flags are not written out.
+    let json = serde_json::to_string(&old).unwrap();
+    assert!(!json.contains("favorite") && !json.contains("archived"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let repo = Path::new("D:/Projects/Pinned");
+    store.save_project(repo, &ProjectSettings { favorite: true, archived: true, ..Default::default() }).unwrap();
+    let loaded = store.project(repo).unwrap();
+    assert!(loaded.favorite && loaded.archived);
+    // Clearing both drops the entry again.
+    store.save_project(repo, &ProjectSettings::default()).unwrap();
+    assert_eq!(store.project(repo).unwrap(), ProjectSettings::default());
+}
+
 fn account(label: &str, host: &str) -> Account {
     Account {
         id: String::new(),

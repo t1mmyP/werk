@@ -2,10 +2,11 @@
   import "@fontsource/bitcount-single/latin-500.css";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
-  import { api, engineLabel, errorText, type Environment, type ProjectOverview } from "./api";
+  import { api, engineLabel, entryOf, errorText, hostIcon, type Environment, type ProjectOverview } from "./api";
   import EngineIcon from "./EngineIcon.svelte";
   import Icon from "./Icon.svelte";
   import ProjectIcon from "./ProjectIcon.svelte";
+  import ProviderIcon from "./ProviderIcon.svelte";
   import RemoteRepos from "./RemoteRepos.svelte";
   import Tabs from "./Tabs.svelte";
   import UpdateBanner from "./UpdateBanner.svelte";
@@ -69,14 +70,76 @@
 
   const title = (path: string) => overviews[path]?.name || overviews[path]?.folderName || path.split(/[\\/]/).pop()!;
 
+  const originText = (o: ProjectOverview | undefined) =>
+    o?.origin ? (o.origin.host && o.origin.repo ? `${o.origin.host}/${o.origin.repo}` : o.origin.url) : "";
+
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();
     if (!q) return recent;
     return recent.filter((p) => {
       const o = overviews[p];
-      return [title(p), p, engineLabel(o?.engine ?? null) ?? ""].some((s) => s.toLowerCase().includes(q));
+      return [
+        title(p),
+        p,
+        engineLabel(o?.engine ?? null) ?? "",
+        originText(o),
+        o?.account?.label ?? "",
+        o?.account?.username ?? "",
+        o?.gitUser?.name ?? "",
+      ].some((s) => s.toLowerCase().includes(q));
     });
   });
+
+  // Favorites first, then the other active projects, archived ones last
+  // (each in the order they were last opened).
+  const sections = $derived.by(() => {
+    const favorites: string[] = [];
+    const active: string[] = [];
+    const archived: string[] = [];
+    for (const p of shown) {
+      const o = overviews[p];
+      if (o?.archived) archived.push(p);
+      else if (o?.favorite) favorites.push(p);
+      else active.push(p);
+    }
+    return { favorites, active, archived };
+  });
+
+  const ARCHIVE_OPEN_KEY = "werk.startArchivedOpen";
+  let archivedOpen = $state(readFlag(ARCHIVE_OPEN_KEY));
+  function readFlag(key: string): boolean {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  }
+  function toggleArchived() {
+    archivedOpen = !archivedOpen;
+    try {
+      localStorage.setItem(ARCHIVE_OPEN_KEY, archivedOpen ? "1" : "0");
+    } catch {
+      /* not remembered */
+    }
+  }
+
+  async function setFlags(path: string, flags: { favorite?: boolean; archived?: boolean }) {
+    localError = null;
+    try {
+      await api.setProjectFlags(path, flags);
+      const o = overviews[path];
+      if (o) overviews[path] = { ...o, ...flags };
+    } catch (e) {
+      localError = errorText(e);
+    }
+  }
+
+  const CHANNEL_LABEL = { stable: "Stable", nightly: "Nightly", dev: "DEV" } as const;
+  const CHANNEL_TITLE = {
+    stable: "Stable release build",
+    nightly: "Nightly build: newest changes, may be unstable",
+    dev: "Development build (debug)",
+  } as const;
 
   async function setup(path: string) {
     busyPath = path;
@@ -100,6 +163,124 @@
     if (!overviews[path]?.missing) onOpen(path);
   }
 </script>
+
+{#snippet projectRow(path: string)}
+  {@const o = overviews[path]}
+  {@const engine = engineLabel(o?.engine ?? null)}
+  <div
+    class="row item"
+    class:missing={o?.missing}
+    class:archived={o?.archived}
+    role="button"
+    tabindex="0"
+    title={path}
+    onclick={() => activate(path)}
+    onkeydown={(e) => e.key === "Enter" && activate(path)}
+    oncontextmenu={(e) => openMenu(e, path)}
+  >
+    <ProjectIcon src={o?.icon ?? null} name={title(path)} colorKey={path} size={28} />
+    <div class="namecol">
+      <div class="name">
+        <span class="title">{title(path)}</span>
+        {#if o?.missing}
+          <span class="warn tag">Folder not found</span>
+        {:else if o?.error}
+          <span class="warn tag" title={o.error}>project.toml invalid</span>
+        {:else if o?.detectedVersion}
+          <span class="warn tag">On {o.detectedVersion}</span>
+          <button
+            class="pill"
+            disabled={busyPath === path}
+            onclick={(e) => {
+              e.stopPropagation();
+              setup(path);
+            }}>Update</button
+          >
+        {/if}
+      </div>
+      <div class="path dim">{path}</div>
+    </div>
+    <div class="cell">
+      {#if engine && o?.engine}
+        <span class="engine"><EngineIcon kind={o.engine.kind} size={13} />{engine}</span>
+      {:else if o}
+        <span class="dim">—</span>
+      {/if}
+    </div>
+    <div class="cell mono dim branch">{o?.branch ?? (o ? "—" : "")}</div>
+    <div class="cell">
+      {#if !o}
+        <span class="dim">…</span>
+      {:else if o.origin}
+        <span class="with-icon" title="{o.origin.name}: {o.origin.url}">
+          <ProviderIcon name={o.account ? entryOf(o.account).icons[0] : hostIcon(o.origin.host)} size={13} />
+          <span class="ellipsis">{originText(o)}</span>
+        </span>
+      {:else if !o.missing}
+        <span class="dim">No remote</span>
+      {/if}
+    </div>
+    <div class="cell">
+      {#if o?.account}
+        <span class="with-icon" title="werk. account: {o.account.username}@{o.account.host}">
+          <ProviderIcon name={entryOf(o.account).icons[0]} size={13} />
+          <span class="ellipsis">{o.account.label}</span>
+        </span>
+      {:else if o?.gitUser}
+        <span
+          class="with-icon dim"
+          title="No werk. account assigned. Git commits as {o.gitUser.name ?? '?'}{o.gitUser.email ? ` <${o.gitUser.email}>` : ''}"
+        >
+          <ProviderIcon name="git" size={13} />
+          <span class="ellipsis">{o.gitUser.name ?? o.gitUser.email}</span>
+        </span>
+      {:else if o && !o.missing}
+        <span class="dim">—</span>
+      {/if}
+    </div>
+    <div class="cell actions">
+      {#if o && !o.archived}
+        <button
+          class="ghost star"
+          class:on={o.favorite}
+          title={o.favorite ? "Remove from favorites" : "Add to favorites"}
+          aria-label={o.favorite ? "Remove from favorites" : "Add to favorites"}
+          aria-pressed={o.favorite}
+          onclick={(e) => {
+            e.stopPropagation();
+            setFlags(path, { favorite: !o.favorite });
+          }}><Icon name="star" size={14} /></button
+        >
+      {/if}
+      <button class="ghost more" title="More" onclick={(e) => openMenu(e, path)}>⋯</button>
+      {#if menuFor === path}
+        <div class="menu" role="menu">
+          {#if o && !o.archived}
+            <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; setFlags(path, { favorite: !o.favorite }); }}>
+              {o.favorite ? "Remove from favorites" : "Add to favorites"}
+            </button>
+          {/if}
+          {#if o}
+            <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; setFlags(path, { archived: !o.archived }); }}>
+              {o.archived ? "Unarchive" : "Archive"}
+            </button>
+          {/if}
+          {#if !o?.missing}
+            <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; revealItemInDir(path); }}>
+              Show in file manager
+            </button>
+            <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; setup(path); }}>
+              {o?.configured ? "Refresh engine info" : "Set up werk. project"}
+            </button>
+          {/if}
+          <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; onRemove(path); }}>
+            Remove from list
+          </button>
+        </div>
+      {/if}
+    </div>
+  </div>
+{/snippet}
 
 <div class="start">
   <header use:dragRegion class:mac={isMac}>
@@ -163,87 +344,37 @@
           <span>Name</span>
           <span>Engine</span>
           <span>Branch</span>
-          <span>Status</span>
+          <span>Origin</span>
+          <span>Account</span>
           <span></span>
         </div>
-        {#each shown as path (path)}
-          {@const o = overviews[path]}
-          {@const engine = engineLabel(o?.engine ?? null)}
-          <div
-            class="row item"
-            class:missing={o?.missing}
-            role="button"
-            tabindex="0"
-            title={path}
-            onclick={() => activate(path)}
-            onkeydown={(e) => e.key === "Enter" && activate(path)}
-            oncontextmenu={(e) => openMenu(e, path)}
-          >
-            <ProjectIcon src={o?.icon ?? null} name={title(path)} colorKey={path} size={28} />
-            <div class="namecol">
-              <div class="name">{title(path)}</div>
-              <div class="path dim">{path}</div>
-            </div>
-            <div class="cell">
-              {#if engine && o?.engine}
-                <span class="engine"><EngineIcon kind={o.engine.kind} size={13} />{engine}</span>
-              {:else if o}
-                <span class="dim">—</span>
-              {/if}
-            </div>
-            <div class="cell mono dim branch">{o?.branch ?? (o ? "—" : "")}</div>
-            <div class="cell status">
-              {#if !o}
-                <span class="dim">…</span>
-              {:else if o.missing}
-                <span class="warn">Folder not found</span>
-              {:else if o.error}
-                <span class="warn" title={o.error}>project.toml invalid</span>
-              {:else if !o.configured}
-                <button
-                  class="pill"
-                  disabled={busyPath === path}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    setup(path);
-                  }}>{busyPath === path ? "Setting up…" : "Set up"}</button
-                >
-              {:else if o.detectedVersion}
-                <span class="warn">On {o.detectedVersion}</span>
-                <button
-                  class="pill"
-                  disabled={busyPath === path}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    setup(path);
-                  }}>Update</button
-                >
-              {:else}
-                <span class="dim">Ready</span>
-              {/if}
-            </div>
-            <div class="cell actions">
-              <button class="ghost more" title="More" onclick={(e) => openMenu(e, path)}>⋯</button>
-              {#if menuFor === path}
-                <div class="menu" role="menu">
-                  {#if !o?.missing}
-                    <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; revealItemInDir(path); }}>
-                      Show in file manager
-                    </button>
-                    <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; setup(path); }}>
-                      {o?.configured ? "Refresh engine info" : "Set up werk. project"}
-                    </button>
-                  {/if}
-                  <button class="ghost" onclick={(e) => { e.stopPropagation(); menuFor = null; onRemove(path); }}>
-                    Remove from list
-                  </button>
-                </div>
-              {/if}
-            </div>
-          </div>
-        {:else}
-          <p class="dim nomatch">No project matches "{query}".</p>
+        {#if sections.favorites.length}
+          <div class="section dim"><Icon name="star" size={11} />Favorites</div>
+          {#each sections.favorites as path (path)}
+            {@render projectRow(path)}
+          {/each}
+        {/if}
+        {#if sections.active.length && (sections.favorites.length || sections.archived.length)}
+          <div class="section dim">Active</div>
+        {/if}
+        {#each sections.active as path (path)}
+          {@render projectRow(path)}
         {/each}
+        {#if sections.archived.length}
+          <button class="section toggle dim" aria-expanded={archivedOpen} onclick={toggleArchived}>
+            <span class="chev" class:open={archivedOpen}><Icon name="chevron" size={12} /></span>
+            <Icon name="archive" size={11} />Archived
+            <span class="count">{sections.archived.length}</span>
+          </button>
+          {#if archivedOpen}
+            {#each sections.archived as path (path)}
+              {@render projectRow(path)}
+            {/each}
+          {/if}
+        {/if}
+        {#if !shown.length}
+          <p class="dim nomatch">No project matches "{query}".</p>
+        {/if}
       </div>
     {:else}
       <div class="empty">
@@ -279,6 +410,11 @@
         {#if env.gitVersion}· {env.lfsVersion ? "Git LFS available" : "Git LFS not installed"}{/if}
       {/if}
     </span>
+    <span class="spacer"></span>
+    {#if env}
+      <span class="version">werk. {env.appVersion}</span>
+      <span class="channel {env.channel}" title={CHANNEL_TITLE[env.channel]}>{CHANNEL_LABEL[env.channel]}</span>
+    {/if}
   </footer>
 </div>
 
@@ -367,7 +503,9 @@
   }
   .row {
     display: grid;
-    grid-template-columns: 28px minmax(0, 2.4fr) minmax(130px, 1fr) minmax(90px, 0.7fr) minmax(130px, 0.9fr) 28px;
+    grid-template-columns:
+      28px minmax(0, 2.2fr) minmax(110px, 0.8fr) minmax(80px, 0.6fr) minmax(140px, 1.2fr)
+      minmax(110px, 0.9fr) 56px;
     gap: 16px;
     align-items: center;
     padding: 6px 24px;
@@ -405,12 +543,72 @@
     min-width: 0;
   }
   .name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-weight: 600;
     font-size: 13.5px;
     color: #fff;
+    white-space: nowrap;
+  }
+  .name .title {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .tag {
+    flex: none;
+    font-size: 11px;
+    font-weight: 400;
+  }
+  .item.archived {
+    opacity: 0.7;
+  }
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+  }
+  .ellipsis {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .section {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 12px 24px 5px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    border: none;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+    border-radius: 0;
+    background: none;
+    text-align: left;
+  }
+  .section.toggle {
+    cursor: pointer;
+    font: inherit;
+    font-size: 10px;
+  }
+  .section.toggle:hover:not(:disabled) {
+    color: var(--text);
+    background: none;
+  }
+  .chev {
+    display: grid;
+    transform: rotate(-90deg);
+    transition: transform 0.15s ease;
+  }
+  .chev.open {
+    transform: none;
+  }
+  .count {
+    font-variant-numeric: tabular-nums;
   }
   .path {
     font-size: 11px;
@@ -433,11 +631,6 @@
   .branch {
     font-size: 11px;
   }
-  .status {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
   .pill {
     font-size: 11px;
     padding: 1px 10px;
@@ -449,13 +642,32 @@
   .actions {
     position: relative;
     overflow: visible;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
   }
-  .more {
+  .more,
+  .star {
     padding: 0 6px;
     opacity: 0;
   }
+  .star {
+    display: grid;
+    place-items: center;
+    height: 22px;
+  }
+  .star.on {
+    opacity: 1;
+    color: #f5c451;
+  }
+  .star.on :global(path) {
+    fill: currentColor;
+  }
   .item:hover .more,
-  .item:focus-within .more {
+  .item:focus-within .more,
+  .item:hover .star,
+  .item:focus-within .star {
     opacity: 1;
   }
   .menu {
@@ -512,5 +724,23 @@
     padding: 4px 12px 4px 24px;
     font-size: 11px;
     border-top: 1px solid var(--border);
+  }
+  .channel {
+    padding: 0 7px;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border: 1px solid currentColor;
+  }
+  .channel.stable {
+    color: var(--added);
+  }
+  .channel.nightly {
+    color: var(--modified);
+  }
+  .channel.dev {
+    color: var(--deleted);
   }
 </style>

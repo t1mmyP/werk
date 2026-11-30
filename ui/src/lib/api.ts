@@ -130,9 +130,14 @@ export interface CommitDetails {
   files: ChangedFile[];
 }
 
+export type BuildChannel = "stable" | "nightly" | "dev";
+
 export interface Environment {
   gitVersion: string | null;
   lfsVersion: string | null;
+  /** werk.'s own version. */
+  appVersion: string;
+  channel: BuildChannel;
 }
 
 export type Provider = "github" | "gitlab" | "gitea" | "bitbucket" | "generic";
@@ -340,6 +345,9 @@ export const api = {
   localTags: () => invoke<string[]>("local_tags"),
   projectOverview: (path: string) => invoke<ProjectOverview>("project_overview", { path }),
   setupProject: (path: string) => invoke<ProjectOverview>("setup_project", { path }),
+  /** Omitted flags stay as they are. */
+  setProjectFlags: (path: string, flags: { favorite?: boolean; archived?: boolean }) =>
+    invoke<void>("set_project_flags", { path, favorite: flags.favorite ?? null, archived: flags.archived ?? null }),
   projectMeta: () => invoke<ProjectMetaView>("project_meta"),
   saveProjectMeta: (meta: ProjectMeta) => invoke<void>("save_project_meta", { meta }),
   projectEngineStatus: () => invoke<EngineStatus>("project_engine_status"),
@@ -548,6 +556,25 @@ export interface ProjectOverview {
   branch: string | null;
   missing: boolean;
   error: string | null;
+  favorite: boolean;
+  archived: boolean;
+  /** The `origin` remote, else the first one. */
+  origin: { name: string; url: string; host: string | null; repo: string | null } | null;
+  /** The werk. account assigned to the project. */
+  account: { id: string; label: string; provider: Provider; host: string; username: string } | null;
+  /** Identity git uses for commits, when no account is assigned. */
+  gitUser: { name: string | null; email: string | null } | null;
+}
+
+/** Brand icon for a git host, e.g. `github.com` → "github". */
+export function hostIcon(host: string | null): "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "git" {
+  const h = (host ?? "").toLowerCase();
+  if (h.includes("github")) return "github";
+  if (h.includes("gitlab")) return "gitlab";
+  if (h.includes("bitbucket")) return "bitbucket";
+  if (h.includes("codeberg") || h.includes("forgejo")) return "forgejo";
+  if (h.includes("gitea")) return "gitea";
+  return "git";
 }
 
 export interface ProjectMeta {
