@@ -25,8 +25,8 @@
   import Tabs from "./lib/Tabs.svelte";
   import TrackerView from "./lib/TrackerView.svelte";
   import ReleasesView from "./lib/ReleasesView.svelte";
-  import WindowControls from "./lib/WindowControls.svelte";
-  import { dragRegion, isMac } from "./lib/window";
+  import TitleBar from "./lib/TitleBar.svelte";
+  import { dragRegion } from "./lib/window";
   import { onSettingsChanged, settingsApi, type SettingsSection } from "./lib/settingsApi";
 
   const RECENT_KEY = "werk.recentRepos";
@@ -271,7 +271,8 @@
   />
 {:else}
   <div class="shell">
-    <header use:dragRegion class:mac={isMac}>
+    <TitleBar project={displayName || info.name} onHome={closeRepo} />
+    <header use:dragRegion>
       <button class="back" onclick={closeRepo} title="Back to all projects" aria-label="Back to all projects">
         <Icon name="back" size={17} />
       </button>
@@ -321,7 +322,6 @@
       <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => openSettings()}>
         <Icon name="settings" size={19} />
       </button>
-      <WindowControls />
     </header>
 
     <div class="body">
@@ -380,14 +380,10 @@
     gap: 8px;
     height: 46px;
     flex: none;
-    padding-left: 8px;
+    padding: 0 10px 0 8px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-2);
     user-select: none;
-  }
-  header.mac {
-    padding-left: 80px;
-    padding-right: 10px;
   }
   .back {
     width: 32px;
