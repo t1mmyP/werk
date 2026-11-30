@@ -100,5 +100,12 @@ steht immer. Benötigte Token-Rechte: GitHub `repo` (+ `read:org` für Organisat
 - `.github/workflows/release.yml` baut bei jedem `v*`-Tag macOS (Universal, signiert und notarisiert) und
   Windows, signiert die Update-Pakete und legt einen Release-Entwurf an. Erst beim Veröffentlichen bekommen
   Nutzer das Update angeboten.
+- **Nightly:** `.github/workflows/nightly.yml` baut täglich (nur wenn sich `main` geändert hat) oder per Hand
+  den rollierenden Pre-Release `nightly` neu, signiert wie ein Release. Version = nächste Patch-Version mit
+  Suffix, z. B. `0.1.3-nightly.20261130.42`: über dem aktuellen Stable, unter dem nächsten. Windows nur als
+  NSIS-Installer (MSI kann keine Pre-Release-Versionen). Wer in Einstellungen → Updates „Get nightly builds"
+  einschaltet (`updates.json`), bekommt die `latest.json` dieses Releases und zusätzlich Stable, wenn das neuer
+  ist. Zurück auf Stable gibt es kein automatisches Downgrade: Das nächste Stable-Release kommt, sobald es neuer
+  ist als die installierte Nightly.
 - Für einen Release die Version in `app/tauri.conf.json`, `Cargo.toml` und `package.json` erhöhen, taggen
   und das Tag pushen.

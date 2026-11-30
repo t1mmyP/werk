@@ -5,7 +5,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use werk_project::EngineKind;
 
 use crate::error::{Error, Result};
-use crate::model::{Defaults, Installation, Program, Template};
+use crate::model::{Defaults, Installation, Program, Template, UpdateSettings};
 use crate::{builtin, install, PROGRAM_KINDS};
 
 /// File-backed store for programs, templates and defaults in the app config dir.
@@ -217,6 +217,16 @@ impl SettingsStore {
         }
         d.projects_dir = d.projects_dir.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
         self.write("defaults.json", &d)
+    }
+
+    // ---- updates ------------------------------------------------------------
+
+    pub fn update_settings(&self) -> Result<UpdateSettings> {
+        self.read("updates.json")
+    }
+
+    pub fn save_update_settings(&self, settings: &UpdateSettings) -> Result<()> {
+        self.write("updates.json", settings)
     }
 }
 

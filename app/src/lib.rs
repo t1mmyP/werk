@@ -666,6 +666,7 @@ pub fn run() {
             clone::finish_clone,
             updater::update_status,
             updater::update_check,
+            updater::update_set_channel,
             updater::update_download,
             updater::update_apply,
         ])
