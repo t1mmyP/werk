@@ -134,7 +134,8 @@
   // ---- Tree view: the lists grouped by folder. Folders with a single subfolder
   // and no files of their own are merged into one row ("Assets/Textures").
   const VIEW_KEY = "werk.changes.view";
-  let treeView = $state(localStorage.getItem(VIEW_KEY) === "tree");
+  // The tree is the default; only an explicit switch to the list sticks.
+  let treeView = $state(localStorage.getItem(VIEW_KEY) !== "list");
   $effect(() => localStorage.setItem(VIEW_KEY, treeView ? "tree" : "list"));
   /** Collapsed folders, keyed `${list}:${path}`. */
   let collapsed = $state(new Set<string>());
