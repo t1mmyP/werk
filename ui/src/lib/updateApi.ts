@@ -10,8 +10,12 @@ export interface UpdateInfo {
   date: number | null;
 }
 
+/** "nightly" also offers automatic builds of main (see app/src/updater.rs). */
+export type UpdateChannel = "stable" | "nightly";
+
 export interface UpdateStatus {
   currentVersion: string;
+  channel: UpdateChannel;
   /** False in builds without an updater key (local builds). */
   enabled: boolean;
   available: UpdateInfo | null;
@@ -27,6 +31,8 @@ export interface UpdateProgress {
 export const updateApi = {
   status: () => invoke<UpdateStatus>("update_status"),
   check: () => invoke<UpdateStatus>("update_check"),
+  /** Saves the channel and forgets an update found on the old one; check again afterwards. */
+  setChannel: (channel: UpdateChannel) => invoke<UpdateStatus>("update_set_channel", { channel }),
   download: () => invoke<UpdateStatus>("update_download"),
   /** Installs and restarts werk.; only returns on failure. */
   apply: () => invoke<void>("update_apply"),

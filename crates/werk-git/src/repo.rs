@@ -214,6 +214,13 @@ impl Repo {
 
     /// History of all local and remote branches (plus HEAD), with graph layout.
     pub fn log(&self, limit: usize) -> Result<Vec<GraphRow>> {
+        self.log_graph(limit, false)
+    }
+
+    /// Like [`Repo::log`]. With `worktree` set (the working tree has changes) the
+    /// first row is a pseudo commit with the id [`WORKTREE_ID`] whose parent is
+    /// HEAD, so the graph draws the uncommitted changes on HEAD's lane above it.
+    pub fn log_graph(&self, limit: usize, worktree: bool) -> Result<Vec<GraphRow>> {
         let repo = &self.inner;
         let mut walk = repo.revwalk()?;
         walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
@@ -227,6 +234,11 @@ impl Repo {
         let labels = self.ref_labels()?;
         let unpushed = self.unpushed()?;
         let mut commits = Vec::new();
+        if worktree {
+            if let Some(head) = repo.head().ok().and_then(|h| h.target()) {
+                commits.push(worktree_commit(head.to_string()));
+            }
+        }
         for oid in walk.take(limit) {
             let commit = repo.find_commit(oid?)?;
             let mut info = self.commit_info(&commit, &labels);
@@ -576,6 +588,27 @@ impl Repo {
             repo.diff_index_to_workdir(None, Some(&mut opts))?
         };
         Ok(diff::file_diffs(&diff)?.into_iter().next())
+    }
+}
+
+/// The pseudo commit for the uncommitted changes, child of HEAD.
+fn worktree_commit(head: String) -> CommitInfo {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    let sig = Signature { name: String::new(), email: String::new(), time: now };
+    CommitInfo {
+        id: WORKTREE_ID.to_string(),
+        short_id: String::new(),
+        summary: "Uncommitted changes".to_string(),
+        message: String::new(),
+        author: sig.clone(),
+        committer: sig,
+        parents: vec![head],
+        refs: vec![],
+        // Nothing to push yet, and drawn on its own anyway.
+        pushed: true,
     }
 }
 

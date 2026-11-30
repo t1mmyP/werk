@@ -86,6 +86,12 @@ pub struct ProjectSettings {
     /// must not assign one automatically when the project is opened.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub system_defaults: bool,
+    /// Pinned to the top of the start screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
+    /// Shown in the "Archived" section of the start screen, below active projects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
 }
 
 /// Global werk. settings that are not tied to an account or project.

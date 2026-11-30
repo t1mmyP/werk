@@ -81,16 +81,40 @@ where
 struct Environment {
     git_version: Option<String>,
     lfs_version: Option<String>,
+    /// werk.'s own version, e.g. `0.1.2`.
+    app_version: &'static str,
+    /// "dev", "nightly" or "stable"; see [`build_channel`].
+    channel: &'static str,
+}
+
+/// Which kind of build is running: `dev` for debug builds (`tauri dev`),
+/// `nightly` when the build sets `WERK_CHANNEL=nightly` or the version carries a
+/// `-nightly` pre-release tag, otherwise `stable` (tagged releases).
+fn build_channel() -> &'static str {
+    if cfg!(debug_assertions) {
+        return "dev";
+    }
+    let declared = option_env!("WERK_CHANNEL").unwrap_or_default();
+    if declared.eq_ignore_ascii_case("nightly") || env!("CARGO_PKG_VERSION").contains("nightly") {
+        "nightly"
+    } else if declared.eq_ignore_ascii_case("dev") {
+        "dev"
+    } else {
+        "stable"
+    }
 }
 
 #[tauri::command]
 async fn environment() -> Environment {
-    tauri::async_runtime::spawn_blocking(|| Environment {
+    let (app_version, channel) = (env!("CARGO_PKG_VERSION"), build_channel());
+    tauri::async_runtime::spawn_blocking(move || Environment {
         git_version: werk_git::git_version().ok(),
         lfs_version: werk_git::GitCli::new(".").lfs_version(),
+        app_version,
+        channel,
     })
     .await
-    .unwrap_or(Environment { git_version: None, lfs_version: None })
+    .unwrap_or(Environment { git_version: None, lfs_version: None, app_version, channel })
 }
 
 /// Assigns an account to a repository that has none yet (cloned outside werk.,
@@ -171,8 +195,12 @@ async fn branches(state: State<'_, AppState>) -> CmdResult<Vec<BranchInfo>> {
 }
 
 #[tauri::command]
-async fn log(state: State<'_, AppState>, limit: Option<usize>) -> CmdResult<Vec<GraphRow>> {
-    with_repo(state, move |r| r.log(limit.unwrap_or(2000))).await
+async fn log(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+    worktree: Option<bool>,
+) -> CmdResult<Vec<GraphRow>> {
+    with_repo(state, move |r| r.log_graph(limit.unwrap_or(2000), worktree.unwrap_or(false))).await
 }
 
 #[tauri::command]
@@ -528,7 +556,12 @@ async fn save_project_settings(
     blocking(move || {
         let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let account_id = clean(settings.account_id);
+        let repo = Repo::open(&path).map_err(err)?;
+        // Start-screen flags are not part of this form; keep what is stored.
+        let stored = store.project(repo.workdir()).map_err(err)?;
         let settings = ProjectSettings {
+            favorite: stored.favorite,
+            archived: stored.archived,
             // Saving without an account is a deliberate choice: stop auto-assigning.
             system_defaults: account_id.is_none(),
             account_id,
@@ -536,7 +569,6 @@ async fn save_project_settings(
             author_email: clean(settings.author_email),
             display_name: clean(settings.display_name),
         };
-        let repo = Repo::open(&path).map_err(err)?;
         let account = match &settings.account_id {
             Some(id) => Some(store.account(id).map_err(err)?),
             None => None,
@@ -638,6 +670,7 @@ pub fn run() {
             tracker::local_tags,
             project::project_overview,
             project::setup_project,
+            project::set_project_flags,
             project::project_meta,
             project::save_project_meta,
             project::project_engine_status,
@@ -666,6 +699,7 @@ pub fn run() {
             clone::finish_clone,
             updater::update_status,
             updater::update_check,
+            updater::update_set_channel,
             updater::update_download,
             updater::update_apply,
         ])

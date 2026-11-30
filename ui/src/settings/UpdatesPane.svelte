@@ -50,6 +50,27 @@
     }
   }
 
+  let switching = $state(false);
+
+  async function setNightly(nightly: boolean) {
+    switching = true;
+    error = null;
+    upToDate = false;
+    try {
+      status = await updateApi.setChannel(nightly ? "nightly" : "stable");
+    } catch (e) {
+      error = errorText(e);
+      status = await updateApi.status();
+      return;
+    } finally {
+      switching = false;
+    }
+    if (status.enabled) await check();
+  }
+
+  /** Nightly builds carry a `-nightly.` pre-release suffix in their version. */
+  const runningNightly = $derived(status?.currentVersion.includes("-nightly") ?? false);
+
   async function download() {
     error = null;
     progress = { downloaded: 0, total: null };
@@ -104,10 +125,10 @@
         <h3>Installed version</h3>
         <div class="row">
           <span class="version mono">{status.currentVersion}</span>
-          <span class="badge">Stable</span>
+          <span class="badge">{runningNightly ? "Nightly" : "Stable"}</span>
           <span class="grow"></span>
           {#if status.enabled}
-            <button disabled={checking || status.downloading || installing} onclick={check}>
+            <button disabled={checking || switching || status.downloading || installing} onclick={check}>
               {checking ? "Checking…" : "Check for updates"}
             </button>
           {/if}
@@ -116,6 +137,30 @@
           <p class="hint dim">This build cannot update itself. Updates are only available in released builds.</p>
         {:else if upToDate}
           <p class="hint dim">werk. is up to date.</p>
+        {/if}
+      </div>
+
+      <div class="section">
+        <h3>Channel</h3>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={status.channel === "nightly"}
+            disabled={!status.enabled || switching || checking || status.downloading || installing}
+            onchange={(e) => setNightly(e.currentTarget.checked)}
+          />
+          Get nightly builds
+        </label>
+        <p class="hint dim">
+          Nightly builds are made automatically from the latest development state, at most once a day. They bring new
+          features early but are less tested. You also still get stable releases when they are newer.
+        </p>
+        {#if status.channel === "stable" && runningNightly}
+          <p class="hint dim">
+            You are running a nightly build. werk. does not go back to an older version by itself: you get the next
+            stable release as soon as it is newer than this build. To go back right away, install the latest stable
+            release from GitHub.
+          </p>
         {/if}
       </div>
 

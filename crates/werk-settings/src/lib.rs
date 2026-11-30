@@ -6,10 +6,11 @@
 //! * **Templates** ([`Template`]): starting points for new projects, per
 //!   program. werk. ships built-in templates; users add their own.
 //! * **Defaults** ([`Defaults`]): where new projects go, default branch, ...
+//! * **Updates** ([`UpdateSettings`]): stable or nightly update channel.
 //! * **Scaffolding** ([`scaffold`]): writes a template into a new folder.
 //!
 //! Everything here is stored in the app config directory (`programs.json`,
-//! `templates.json`, `defaults.json`). What a *project* commits for the whole
+//! `templates.json`, `defaults.json`, `updates.json`). What a *project* commits for the whole
 //! team lives in the repository's `.werk/` folder (see `werk-project`).
 
 mod builtin;

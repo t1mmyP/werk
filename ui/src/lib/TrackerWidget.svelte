@@ -11,6 +11,7 @@
     type TrackerKind,
   } from "./api";
   import Icon from "./Icon.svelte";
+  import { listTracker } from "./trackerStore.svelte";
 
   // Open pull requests and issues on the home page; a click opens the item in
   // its own tab. Shares the host/account resolution with "People with access".
@@ -52,7 +53,7 @@
     loading = true;
     errors = { pull: null, issue: null, release: null };
     const one = (kind: TrackerKind) =>
-      api.trackerList(kind, "open").then(
+      listTracker(info.path, kind, "open").then(
         (items) => (lists[kind] = items),
         (e) => ((lists[kind] = null), (errors[kind] = errorText(e))),
       );

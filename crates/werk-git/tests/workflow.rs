@@ -1,4 +1,4 @@
-use werk_git::{ChangeKind, Repo, TreeEntryKind};
+use werk_git::{ChangeKind, Repo, TreeEntryKind, WORKTREE_ID};
 
 fn setup() -> (tempfile::TempDir, Repo) {
     let dir = tempfile::tempdir().unwrap();
@@ -42,6 +42,13 @@ fn stage_commit_and_read_history() {
     assert_eq!(log.len(), 2);
     assert_eq!(log[0].commit.summary, "Second");
     assert!(log[0].commit.refs.iter().any(|r| r.is_head));
+
+    // Uncommitted changes: a pseudo row on top, on HEAD's lane, pointing at HEAD.
+    let wt = repo.log_graph(100, true).unwrap();
+    assert_eq!(wt.len(), 3);
+    assert_eq!(wt[0].commit.id, WORKTREE_ID);
+    assert_eq!(wt[0].commit.parents, vec![log[0].commit.id.clone()]);
+    assert_eq!(wt[0].column, wt[1].column);
 
     let details = repo.commit_details(&log[0].commit.id).unwrap();
     assert_eq!(details.files.len(), 1);

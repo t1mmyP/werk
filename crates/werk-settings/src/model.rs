@@ -138,3 +138,22 @@ impl Default for Defaults {
         }
     }
 }
+
+/// Which builds the in-app updater offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// Published releases only.
+    #[default]
+    Stable,
+    /// Automatic builds of `main` (plus stable releases when they are newer).
+    Nightly,
+}
+
+/// Settings of the in-app updater.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    #[serde(default)]
+    pub channel: UpdateChannel,
+}

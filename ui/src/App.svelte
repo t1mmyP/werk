@@ -4,10 +4,12 @@
   import {
     api,
     errorText,
+    hostIcon,
     type Account,
     type BranchInfo,
     type Environment,
     type GraphRow,
+    type RemoteHost,
     type RepoInfo,
     type StatusEntry,
     type TrackerKind,
@@ -24,9 +26,10 @@
   import StatusBar, { type Activity } from "./lib/StatusBar.svelte";
   import Tabs from "./lib/Tabs.svelte";
   import TrackerView from "./lib/TrackerView.svelte";
+  import { listTracker, resetTrackerCounts, setOpenCount, tracker, TRACKER_PAGE } from "./lib/trackerStore.svelte";
   import ReleasesView from "./lib/ReleasesView.svelte";
-  import WindowControls from "./lib/WindowControls.svelte";
-  import { dragRegion, isMac } from "./lib/window";
+  import TitleBar from "./lib/TitleBar.svelte";
+  import { dragRegion } from "./lib/window";
   import { onSettingsChanged, settingsApi, type SettingsSection } from "./lib/settingsApi";
 
   const RECENT_KEY = "werk.recentRepos";
@@ -36,6 +39,8 @@
   let status = $state<StatusEntry[]>([]);
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
+  /** The project's remotes with their host icon (history labels and header). */
+  let remotes = $state<RemoteHost[]>([]);
   let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "releases" | "settings">("home");
   /** Item to show when the Pull requests / Issues tab opens (-1: new item form). */
   let trackerOpen = $state<number | null>(null);
@@ -48,12 +53,10 @@
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let activity = $state<Activity | null>(null);
-  /** Open pull requests / issues and published releases, shown on the tabs (null: unknown). */
-  let counts = $state<{ pulls: number | null; issues: number | null; releases: number | null }>({
-    pulls: null,
-    issues: null,
-    releases: null,
-  });
+  /** Published releases, shown on the tab (null: unknown). */
+  let releaseCount = $state<number | null>(null);
+  /** Open pull requests / issues come from the tracker store, which the tabs' lists update too. */
+  const openCount = (kind: TrackerKind) => (info && tracker.path === info.path ? tracker.open[kind] : null);
   let countsAt = 0;
   /**
    * One spelling per folder: the backend reports a path as `D:\x` (new project)
@@ -131,11 +134,16 @@
 
   async function refresh() {
     try {
-      const [i, s, b, l] = await Promise.all([api.repoInfo(), api.status(), api.branches(), api.log()]);
+      // The history gets an "Uncommitted changes" row while the working tree is
+      // dirty. Guess from the last status so the reads stay parallel, and ask
+      // again only when that guess turned out wrong.
+      const wasDirty = status.length > 0;
+      const [i, s, b, l] = await Promise.all([api.repoInfo(), api.status(), api.branches(), api.log(undefined, wasDirty)]);
+      const dirty = s.length > 0;
       info = i;
       status = s;
       branches = b;
-      rows = l;
+      rows = dirty === wasDirty ? l : await api.log(undefined, dirty);
     } catch (e) {
       showError(errorText(e));
     }
@@ -145,17 +153,23 @@
   async function loadCounts() {
     countsAt = Date.now();
     const path = info?.path;
+    if (!path) return;
     const ctx = await api.trackerContext().catch(() => null);
     if (ctx?.status !== "ok") {
-      counts = { pulls: null, issues: null, releases: null };
+      if (info?.path === path) {
+        resetTrackerCounts(path);
+        releaseCount = null;
+      }
       return;
     }
-    const [pulls, issues, releases] = await Promise.all([
-      api.trackerList("pull", "open").then((l) => l.length, () => null),
-      api.trackerList("issue", "open").then((l) => l.length, () => null),
+    // An unfiltered open list sets the store's count itself.
+    const one = (kind: TrackerKind) => listTracker(path, kind, "open").catch(() => setOpenCount(path, kind, null));
+    const [, , releases] = await Promise.all([
+      one("pull"),
+      one("issue"),
       api.releaseList().then((l) => l.filter((r) => !r.draft).length, () => null),
     ]);
-    if (info?.path === path) counts = { pulls, issues, releases };
+    if (info?.path === path) releaseCount = releases;
   }
 
   /** The host returns one page (50 items), so a full page means "at least". */
@@ -172,11 +186,13 @@
         api.projectMeta().catch(() => null),
       ]);
       projectAccount = accounts.find((a) => a.id === view.settings.accountId) ?? null;
+      remotes = view.remotes.map((r) => ({ ...r, icon: hostIcon(r.host, accounts) }));
       // .werk/project.toml wins; the local setting is the pre-.werk fallback.
       displayName = meta?.meta?.name ?? view.settings.displayName;
       projectIcon = meta?.iconPreview ?? null;
     } catch {
       projectAccount = null;
+      remotes = [];
     }
   }
 
@@ -186,7 +202,8 @@
       info = init ? await api.initRepo(path) : await api.openRepo(path);
       remember(info.path);
       tab = "home";
-      counts = { pulls: null, issues: null, releases: null };
+      resetTrackerCounts(info.path);
+      releaseCount = null;
       loadCounts();
       await Promise.all([refresh(), loadProjectMeta()]);
     } catch (e) {
@@ -227,9 +244,11 @@
     branches = [];
     rows = [];
     projectAccount = null;
+    remotes = [];
     displayName = null;
     projectIcon = null;
-    counts = { pulls: null, issues: null, releases: null };
+    resetTrackerCounts(null);
+    releaseCount = null;
   }
 
   /** Settings (incl. git accounts) live in their own window. */
@@ -271,7 +290,8 @@
   />
 {:else}
   <div class="shell">
-    <header use:dragRegion class:mac={isMac}>
+    <TitleBar project={displayName || info.name} onHome={closeRepo} />
+    <header use:dragRegion>
       <button class="back" onclick={closeRepo} title="Back to all projects" aria-label="Back to all projects">
         <Icon name="back" size={17} />
       </button>
@@ -281,9 +301,9 @@
           { id: "home", label: "Home", icon: "home" },
           { id: "history", label: "History", icon: "history" },
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
-          { id: "pulls", label: "Pull requests", icon: "pr", count: countLabel(counts.pulls, 50) },
-          { id: "issues", label: "Issues", icon: "issue", count: countLabel(counts.issues, 50) },
-          { id: "releases", label: "Releases", icon: "release", count: countLabel(counts.releases, 30) },
+          { id: "pulls", label: "Pull requests", icon: "pr", count: countLabel(openCount("pull"), TRACKER_PAGE) },
+          { id: "issues", label: "Issues", icon: "issue", count: countLabel(openCount("issue"), TRACKER_PAGE) },
+          { id: "releases", label: "Releases", icon: "release", count: countLabel(releaseCount, 30) },
           { id: "settings", label: "Project settings", icon: "sliders" },
         ]}
         active={tab}
@@ -321,7 +341,6 @@
       <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => openSettings()}>
         <Icon name="settings" size={19} />
       </button>
-      <WindowControls />
     </header>
 
     <div class="body">
@@ -340,7 +359,17 @@
         {:else if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
-          <HistoryView {rows} canPush={info.remotes.length > 0} onChanged={refresh} onError={showError} />
+          <HistoryView
+            {rows}
+            {info}
+            {status}
+            {branches}
+            {remotes}
+            canPush={info.remotes.length > 0}
+            onOpenChanges={() => (tab = "changes")}
+            onChanged={refresh}
+            onError={showError}
+          />
         {:else if tab === "pulls"}
           <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else if tab === "releases"}
@@ -380,14 +409,10 @@
     gap: 8px;
     height: 46px;
     flex: none;
-    padding-left: 8px;
+    padding: 0 10px 0 8px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-2);
     user-select: none;
-  }
-  header.mac {
-    padding-left: 80px;
-    padding-right: 10px;
   }
   .back {
     width: 32px;
