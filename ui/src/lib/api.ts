@@ -593,17 +593,6 @@ export interface ProjectOverview {
   gitUser: { name: string | null; email: string | null } | null;
 }
 
-/** Brand icon for a git host, e.g. `github.com` → "github". */
-export function hostIcon(host: string | null): "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "git" {
-  const h = (host ?? "").toLowerCase();
-  if (h.includes("github")) return "github";
-  if (h.includes("gitlab")) return "gitlab";
-  if (h.includes("bitbucket")) return "bitbucket";
-  if (h.includes("codeberg") || h.includes("forgejo")) return "forgejo";
-  if (h.includes("gitea")) return "gitea";
-  return "git";
-}
-
 export interface ProjectMeta {
   name: string | null;
   icon: string | null;
