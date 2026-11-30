@@ -616,6 +616,7 @@ pub fn run() {
             project_settings,
             save_project_settings,
             home::project_readme,
+            home::readme_image,
             home::repo_stats,
             home::repo_access,
             home::invite_people,

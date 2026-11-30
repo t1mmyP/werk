@@ -312,6 +312,7 @@ export const api = {
   saveProjectSettings: (settings: ProjectSettings) =>
     invoke<void>("save_project_settings", { settings }),
   projectReadme: () => invoke<Readme | null>("project_readme"),
+  readmeImage: (path: string) => invoke<string | null>("readme_image", { path }),
   repoStats: () => invoke<RepoStats>("repo_stats"),
   repoAccess: () => invoke<AccessView>("repo_access"),
   invitePeople: (people: string[], role: Role) => invoke<InviteResult[]>("invite_people", { people, role }),

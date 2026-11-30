@@ -111,10 +111,37 @@
       for (const h of node.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")) {
         if (!h.id) h.id = slug(h.textContent ?? "");
       }
-      // Relative images cannot be loaded from the page; hide them instead of showing broken icons.
+      // Relative images point into the repository, which the page cannot load directly:
+      // fetch them from the backend as data URLs (hidden until loaded, and if they can't be).
       for (const img of node.querySelectorAll<HTMLImageElement>("img")) {
+        if (img.dataset.repoSrc !== undefined) continue;
         const src = img.getAttribute("src") ?? "";
-        if (!/^(https?:|data:)/i.test(src)) img.style.display = "none";
+        if (/^(https?:|data:)/i.test(src)) continue;
+        img.dataset.repoSrc = src;
+        img.style.visibility = "hidden";
+        img.removeAttribute("src");
+        // Relative <picture> sources would win over the img and fail to load.
+        img.closest("picture")?.querySelectorAll("source").forEach((s) => {
+          if (!/^https?:/i.test(s.getAttribute("srcset") ?? "")) s.remove();
+        });
+        const path = src.split(/[?#]/)[0];
+        let decoded = path;
+        try {
+          decoded = decodeURIComponent(path);
+        } catch {}
+        if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("//")) {
+          img.style.display = "none";
+          continue;
+        }
+        api.readmeImage(decoded.replace(/^\.\//, "")).then(
+          (url) => {
+            if (url) {
+              img.src = url;
+              img.style.visibility = "";
+            } else img.style.display = "none";
+          },
+          () => (img.style.display = "none"),
+        );
       }
     };
     apply();

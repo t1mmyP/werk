@@ -60,6 +60,46 @@ fn find_readme(root: &Path) -> Option<Readme> {
     Some(Readme { name, content, markdown, truncated })
 }
 
+/// Images referenced by the README larger than this are not shown.
+const MAX_README_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// An image the README references by a path inside the repository, as a data URL.
+/// `path` is relative to the repository root (where the README lives); paths that
+/// leave the repository are refused.
+#[tauri::command]
+pub async fn readme_image(state: State<'_, AppState>, path: String) -> CmdResult<Option<String>> {
+    let root = current_repo(&state)?;
+    blocking(move || Ok(readme_image_data_url(&root, &path))).await
+}
+
+fn readme_image_data_url(root: &Path, path: &str) -> Option<String> {
+    use base64::Engine as _;
+    let rel = path.trim_start_matches('/');
+    let root = root.canonicalize().ok()?;
+    let file = root.join(rel).canonicalize().ok()?;
+    if !file.starts_with(&root) {
+        return None;
+    }
+    let meta = std::fs::metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > MAX_README_IMAGE_BYTES {
+        return None;
+    }
+    let ext = file.extension()?.to_string_lossy().to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        _ => return None,
+    };
+    let bytes = std::fs::read(&file).ok()?;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contributor {
@@ -281,4 +321,26 @@ pub async fn invite_people(state: State<'_, AppState>, people: Vec<String>, role
         hosting::invite(&account, &repo, &people, role).map_err(err)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readme_image_data_url;
+
+    #[test]
+    fn readme_images_stay_inside_the_repository() {
+        let base = std::env::temp_dir().join(format!("werk-readme-img-{}", std::process::id()));
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("docs")).unwrap();
+        std::fs::write(repo.join("docs/shot.png"), b"png").unwrap();
+        std::fs::write(base.join("secret.png"), b"no").unwrap();
+
+        let url = readme_image_data_url(&repo, "docs/shot.png").unwrap();
+        assert_eq!(url, "data:image/png;base64,cG5n");
+        assert!(readme_image_data_url(&repo, "/docs/shot.png").is_some());
+        assert!(readme_image_data_url(&repo, "../secret.png").is_none());
+        assert!(readme_image_data_url(&repo, "docs/missing.png").is_none());
+
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
