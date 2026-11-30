@@ -133,10 +133,15 @@
 
   // ---- Tree view: the lists grouped by folder. Folders with a single subfolder
   // and no files of their own are merged into one row ("Assets/Textures").
-  const VIEW_KEY = "werk.changes.view";
-  // The tree is the default; only an explicit switch to the list sticks.
+  // The tree is the default; only an explicit switch to the list sticks. (The
+  // older "werk.changes.view" key was also written on load, so it is ignored.)
+  const VIEW_KEY = "werk.changes.layout";
   let treeView = $state(localStorage.getItem(VIEW_KEY) !== "list");
-  $effect(() => localStorage.setItem(VIEW_KEY, treeView ? "tree" : "list"));
+
+  function toggleTreeView() {
+    treeView = !treeView;
+    localStorage.setItem(VIEW_KEY, treeView ? "tree" : "list");
+  }
   /** Collapsed folders, keyed `${list}:${path}`. */
   let collapsed = $state(new Set<string>());
 
@@ -522,7 +527,7 @@
         <span class="spacer"></span>
         <button class="ghost small icon-btn" title={treeView ? "Show as list" : "Show as folder tree"}
           aria-label={treeView ? "Show as list" : "Show as folder tree"}
-          onclick={() => (treeView = !treeView)}><Icon name={treeView ? "list" : "tree"} size={13} /></button>
+          onclick={toggleTreeView}><Icon name={treeView ? "list" : "tree"} size={13} /></button>
         <button class="ghost small" disabled={busy || !idle(unstaged).length}
           onclick={() => discard(idle(unstaged))}>Discard all</button>
         <button class="small" disabled={!idle(unstaged).length}
