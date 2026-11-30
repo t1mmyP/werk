@@ -42,13 +42,26 @@ jobs:
 
       - run: npm ci
 
+      # A release without the updater's public key could never update itself.
+      - name: Check updater key
+        shell: bash
+        run: |
+          node -e "if (!require('./app/tauri.conf.json').plugins?.updater?.pubkey) { console.error('plugins.updater.pubkey in app/tauri.conf.json is empty'); process.exit(1) }"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update bundles; the public key is in app/tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: "werk. ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}"
           releaseBody: "Builds für macOS (Universal: Apple Silicon + Intel) und Windows (Installer .exe / .msi)."
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          # Upload latest.json for the in-app updater. The release stays a draft
+          # until it is published, so no user is offered it before that.
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }} --config app/tauri.updater.conf.json

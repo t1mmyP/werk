@@ -121,7 +121,11 @@ pub async fn create_project(
 ) -> CmdResult<NewProjectResult> {
     let store = state.store.clone();
     let settings = state.settings.clone();
-    blocking(move || run(&app, &store, &settings, request)).await
+    blocking(move || {
+        let _busy = crate::updater::GitBusy::start();
+        run(&app, &store, &settings, request)
+    })
+    .await
 }
 
 fn run(app: &AppHandle, store: &Store, settings: &SettingsStore, req: NewProjectRequest) -> CmdResult<NewProjectResult> {

@@ -9,6 +9,7 @@ mod new_project;
 mod project;
 mod settings;
 mod tracker;
+mod updater;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -58,6 +59,7 @@ where
     let path = current_repo(&state)?;
     let store = state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _busy = updater::GitBusy::start();
         let repo = open_with_auth(&store, &path)?;
         f(&repo).map_err(err)
     })
@@ -563,6 +565,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdateState::default())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             app.manage(AppState {
@@ -570,6 +574,7 @@ pub fn run() {
                 store: Store::new(&dir),
                 settings: werk_settings::SettingsStore::new(&dir),
             });
+            updater::spawn_background_checks(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -658,6 +663,10 @@ pub fn run() {
             clone::check_clone_target,
             clone::clone_repo,
             clone::finish_clone,
+            updater::update_status,
+            updater::update_check,
+            updater::update_download,
+            updater::update_apply,
         ])
         .run(tauri::generate_context!())
         .expect("error while running werk.");

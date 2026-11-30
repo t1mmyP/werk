@@ -18,6 +18,7 @@
   import Icon from "./Icon.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
   import TrackerWidget from "./TrackerWidget.svelte";
+  import UpdateBanner from "./UpdateBanner.svelte";
 
   let {
     info,
@@ -181,6 +182,7 @@
 </script>
 
 <div class="home">
+  <UpdateBanner style="max-width: 1280px; margin: 0 auto 16px" />
   <div class="columns">
     <section class="readme">
       {#if readme === undefined}

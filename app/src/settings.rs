@@ -11,7 +11,7 @@ use crate::{blocking, err, AppState, CmdResult};
 pub const SETTINGS_WINDOW: &str = "settings";
 
 /// Opens the settings window (or focuses it) on `section`
-/// ("general", "accounts", "programs", "templates").
+/// ("general", "accounts", "programs", "templates", "updates").
 #[tauri::command]
 pub async fn open_settings(app: AppHandle, section: Option<String>) -> CmdResult<()> {
     let section = section.unwrap_or_else(|| "general".into());

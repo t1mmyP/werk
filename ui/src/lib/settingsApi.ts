@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { EngineKind } from "./api";
 
-export type SettingsSection = "general" | "accounts" | "programs" | "templates";
+export type SettingsSection = "general" | "accounts" | "programs" | "templates" | "updates";
 
 export interface Installation {
   id: string;

@@ -192,6 +192,7 @@ pub async fn clone_repo(app: AppHandle, state: State<'_, AppState>, request: Clo
     let settings = state.settings.clone();
     let events = app.clone();
     let path = blocking(move || {
+        let _busy = crate::updater::GitBusy::start();
         let app = events;
         let url = request.url.trim().to_string();
         if url.is_empty() {

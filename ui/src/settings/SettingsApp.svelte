@@ -9,12 +9,14 @@
   import GeneralPane from "./GeneralPane.svelte";
   import ProgramsPane from "./ProgramsPane.svelte";
   import TemplatesPane from "./TemplatesPane.svelte";
+  import UpdatesPane from "./UpdatesPane.svelte";
 
   const SECTIONS: { id: SettingsSection; label: string; icon: string; desc: string }[] = [
     { id: "general", label: "General", icon: "⚙", desc: "Locations and defaults" },
     { id: "accounts", label: "Git accounts", icon: "◉", desc: "GitHub, GitLab, …" },
     { id: "programs", label: "Programs", icon: "▣", desc: "Engines and git setup" },
     { id: "templates", label: "Templates", icon: "❒", desc: "Starting points for projects" },
+    { id: "updates", label: "Updates", icon: "↻", desc: "New versions of werk." },
   ];
 
   function fromHash(): SettingsSection {
@@ -66,8 +68,10 @@
       <AccountsView onChanged={() => announceSettingsChanged("accounts")} />
     {:else if section === "programs"}
       <ProgramsPane />
-    {:else}
+    {:else if section === "templates"}
       <TemplatesPane />
+    {:else}
+      <UpdatesPane />
     {/if}
   </main>
 </div>

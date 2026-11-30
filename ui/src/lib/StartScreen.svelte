@@ -8,6 +8,7 @@
   import ProjectIcon from "./ProjectIcon.svelte";
   import RemoteRepos from "./RemoteRepos.svelte";
   import Tabs from "./Tabs.svelte";
+  import UpdateBanner from "./UpdateBanner.svelte";
   import WindowControls from "./WindowControls.svelte";
   import { dragRegion, isMac } from "./window";
 
@@ -131,6 +132,7 @@
   </header>
 
   <main>
+    <UpdateBanner style="margin: 14px 22px" />
     <div class="toolbar">
       <Tabs
         tabs={[
