@@ -13,14 +13,22 @@
     type RepoInfo,
     type RepoStats,
     type Role,
+    type TrackerKind,
   } from "./api";
   import Icon from "./Icon.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
+  import TrackerWidget from "./TrackerWidget.svelte";
 
   let {
     info,
     onManageAccounts,
-  }: { info: RepoInfo; onManageAccounts: () => void } = $props();
+    onOpenTracker,
+  }: {
+    info: RepoInfo;
+    onManageAccounts: () => void;
+    /** Opens the Pull requests / Issues tab; number: item to show, -1 for a new one. */
+    onOpenTracker: (kind: TrackerKind, number: number | null) => void;
+  } = $props();
 
   let readme = $state<Readme | null | undefined>(undefined);
   let stats = $state<RepoStats | null>(null);
@@ -194,6 +202,8 @@
     </section>
 
     <aside class="side">
+      <TrackerWidget {info} {access} onOpen={onOpenTracker} {onManageAccounts} />
+
       <section class="card">
         <div class="card-title">
           <Icon name="chart" size={15} />

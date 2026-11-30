@@ -1,5 +1,6 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { untrack } from "svelte";
   import {
     api,
     entryOf,
@@ -24,10 +25,13 @@
     kind,
     info,
     branches,
+    open = null,
     onChanged,
     onManageAccounts,
   }: {
     kind: TrackerKind;
+    /** Item to show once loaded (from the home page); -1 opens the new-item form. */
+    open?: number | null;
     info: RepoInfo;
     branches: BranchInfo[];
     /** The local repository changed (checkout of a pull request branch). */
@@ -107,6 +111,9 @@
     }
     if (ctx?.status === "ok") {
       mergeMethod = ctx.mergeMethods[0] ?? "merge";
+      const want = untrack(() => open);
+      if (want === -1) startCreate();
+      else if (want != null) select(want);
       await loadList();
     }
   }

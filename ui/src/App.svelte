@@ -10,6 +10,7 @@
     type GraphRow,
     type RepoInfo,
     type StatusEntry,
+    type TrackerKind,
   } from "./lib/api";
   import ChangesView from "./lib/ChangesView.svelte";
   import { cloneApi, onOpenProject, onProjectCloned } from "./lib/cloneApi";
@@ -35,6 +36,8 @@
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
   let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "settings">("home");
+  /** Item to show when the Pull requests / Issues tab opens (-1: new item form). */
+  let trackerOpen = $state<number | null>(null);
   let showNewProject = $state(false);
   let projectAccount = $state<Account | null>(null);
   let displayName = $state<string | null>(null);
@@ -194,6 +197,11 @@
     settingsApi.openSettings(section).catch((e) => showError(errorText(e)));
   }
 
+  function openTracker(kind: TrackerKind, number: number | null) {
+    trackerOpen = number;
+    tab = kind === "pull" ? "pulls" : "issues";
+  }
+
   async function projectCreated(path: string) {
     showNewProject = false;
     await openPath(path);
@@ -233,7 +241,7 @@
           { id: "settings", label: "Project settings", icon: "sliders" },
         ]}
         active={tab}
-        onSelect={(t) => (tab = t)}
+        onSelect={(t) => ((tab = t), (trackerOpen = null))}
       />
       <span class="spacer"></span>
       <div class="sync btn-group" role="group" aria-label="Sync with remote">
@@ -282,15 +290,15 @@
       />
       <main>
         {#if tab === "home"}
-          <HomeView {info} onManageAccounts={() => openSettings("accounts")} />
+          <HomeView {info} onManageAccounts={() => openSettings("accounts")} onOpenTracker={openTracker} />
         {:else if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
           <HistoryView {rows} onError={showError} />
         {:else if tab === "pulls"}
-          <TrackerView kind="pull" {info} {branches} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
+          <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else if tab === "issues"}
-          <TrackerView kind="issue" {info} {branches} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
+          <TrackerView kind="issue" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else}
           <ProjectSettingsView
             {info}
