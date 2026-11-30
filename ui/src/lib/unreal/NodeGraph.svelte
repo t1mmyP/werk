@@ -2,7 +2,7 @@
   import type { GraphDiff, GraphLink, GraphNode } from "../api";
   import { swatch } from "./values";
 
-  // Read-only node graph (materials now, Blueprints later). Nodes sit at their
+  // Read-only node graph (materials and Blueprints). Nodes sit at their
   // saved editor positions; changes are colored: added green, removed red
   // (shown faded), changed yellow. Drag to pan, wheel to zoom.
   let { graph, single = false }: { graph: GraphDiff; single?: boolean } = $props();
@@ -24,8 +24,8 @@
     if (compact) return { node: n, w: 28, h: 20, top: 0, compact };
     const top = HEADER + (n.subtitle ? SUB : 0) + PAD;
     const rows = Math.max(n.inputs.length, n.outputs.length, 1);
-    const inW = Math.max(0, ...n.inputs.map((p) => (p.name.length + (p.value ? Math.min(24, p.value.length) + 2 : 0)) * CHAR));
-    const outW = Math.max(0, ...n.outputs.map((o) => o.length * CHAR));
+    const inW = Math.max(0, ...n.inputs.map((p) => (p.name.length + (p.value ? Math.min(28, p.value.length) + 2 : 0)) * CHAR));
+    const outW = Math.max(0, ...n.outputs.map((o) => o.name.length * CHAR));
     const w = Math.min(
       360,
       Math.max(110, n.title.length * 7.4 + 24, (n.subtitle?.length ?? 0) * CHAR + 36, inW + outW + 44),
@@ -41,18 +41,84 @@
   const comments = $derived(boxes.filter((b) => b.node.kind === "comment"));
   const nodes = $derived(boxes.filter((b) => b.node.kind !== "comment"));
 
-  function inPin(b: Box, name: string): [number, number] | null {
+  function inPin(b: Box, id: string): [number, number] | null {
     if (b.compact) return [b.node.x, b.node.y + b.h / 2];
-    const i = b.node.inputs.findIndex((p) => p.name === name);
+    const i = b.node.inputs.findIndex((p) => p.id === id);
     if (i < 0) return null;
     return [b.node.x, b.node.y + b.top + i * ROW + ROW / 2];
   }
-  function outPin(b: Box, i: number): [number, number] {
+  function outPin(b: Box, id: string): [number, number] | null {
     if (b.compact) return [b.node.x + b.w, b.node.y + b.h / 2];
-    return [b.node.x + b.w, b.node.y + b.top + Math.min(i, Math.max(0, b.node.outputs.length - 1)) * ROW + ROW / 2];
+    const i = b.node.outputs.findIndex((p) => p.id === id);
+    if (i < 0) return null;
+    return [b.node.x + b.w, b.node.y + b.top + i * ROW + ROW / 2];
   }
 
-  type Wire = { link: GraphLink; d: string };
+  /** Pin/wire colors by type, after the editor's defaults. */
+  function pinColor(kind: string | null | undefined): string {
+    if (!kind) return "var(--text-dim)";
+    const [cat, sub] = kind.replace(/\[\]$/, "").split(":");
+    switch (cat) {
+      case "exec":
+        return "#f2f2f2";
+      case "bool":
+        return "#c23b3b";
+      case "int":
+        return "#25d6a8";
+      case "int64":
+        return "#a5e8c0";
+      case "real":
+      case "float":
+      case "double":
+        return "#8fd14f";
+      case "name":
+        return "#c08bff";
+      case "string":
+        return "#e84ac3";
+      case "text":
+        return "#e8869e";
+      case "byte":
+      case "enum":
+        return "#12917f";
+      case "object":
+        return "#2fa6ea";
+      case "class":
+        return "#8a50e0";
+      case "softobject":
+        return "#8cd3ff";
+      case "softclass":
+        return "#c9a3ff";
+      case "interface":
+        return "#e8f5a0";
+      case "delegate":
+      case "mcdelegate":
+        return "#ff5a5a";
+      case "struct":
+        if (sub === "Vector" || sub === "Vector3f") return "#f5c32c";
+        if (sub === "Rotator") return "#a3b6ff";
+        if (sub === "Transform") return "#ff8a1f";
+        return "#3a6fd8";
+      default:
+        return "#9a9a9a";
+    }
+  }
+
+  /** Header color: events red, functions with exec pins blue, pure functions green. */
+  function headerKind(n: GraphNode): string {
+    if (n.kind !== "expression") return n.kind;
+    const c = n.class;
+    if (c.includes("Event") || c.includes("InputAction") || c.endsWith("InputKey")) return "event";
+    if (c === "K2Node_FunctionEntry" || c === "K2Node_FunctionResult") return "entry";
+    if (c.startsWith("K2Node_Variable") || c === "K2Node_Self") return "variable";
+    if (c.startsWith("K2Node_MacroInstance") || c === "K2Node_IfThenElse" || c === "K2Node_ExecutionSequence") return "flow";
+    if (c.startsWith("K2Node")) {
+      const exec = [...n.inputs, ...n.outputs].some((p) => p.kind === "exec");
+      return exec ? "call" : "pure";
+    }
+    return "expression";
+  }
+
+  type Wire = { link: GraphLink; d: string; color: string; exec: boolean };
   const wires = $derived.by(() => {
     const out: Wire[] = [];
     for (const l of graph.links) {
@@ -60,12 +126,19 @@
       const a = byId.get(l.from);
       const b = byId.get(l.to);
       if (!a || !b) continue;
-      const [x1, y1] = outPin(a, l.fromOutput);
-      const p2 = inPin(b, l.toInput);
-      if (!p2) continue;
+      const p1 = outPin(a, l.fromPin);
+      const p2 = inPin(b, l.toPin);
+      if (!p1 || !p2) continue;
+      const [x1, y1] = p1;
       const [x2, y2] = p2;
       const dx = Math.max(40, Math.abs(x2 - x1) / 2);
-      out.push({ link: l, d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}` });
+      const kind = a.node.outputs.find((p) => p.id === l.fromPin)?.kind;
+      out.push({
+        link: l,
+        d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`,
+        color: pinColor(kind),
+        exec: kind === "exec",
+      });
     }
     // Changed wires on top.
     return out.sort((a, b) => Number(!!a.link.status) - Number(!!b.link.status));
@@ -75,6 +148,10 @@
   const changedNodes = $derived(graph.nodes.filter((n) => n.status || n.moved).filter((n) => n.kind !== "comment" || n.status));
   const linkChanges = $derived(graph.links.filter((l) => l.status));
   const titleOf = (id: string) => graph.nodes.find((n) => n.id === id)?.title ?? id;
+  const pinLabel = (id: string, pin: string) => {
+    const name = graph.nodes.find((n) => n.id === id)?.inputs.find((p) => p.id === pin)?.name;
+    return name ? `.${name}` : "";
+  };
   let selected = $state<string | null>(null);
   const selectedNode = $derived(graph.nodes.find((n) => n.id === selected) ?? null);
 
@@ -151,6 +228,14 @@
   const SIGN = { added: "+", removed: "−", changed: "~" } as const;
 </script>
 
+{#snippet pin(x: number, y: number, kind: string | null)}
+  {#if kind === "exec"}
+    <path d="M{x - 4},{y - 5} L{x + 2},{y - 5} L{x + 5},{y} L{x + 2},{y + 5} L{x - 4},{y + 5} Z" class="pin exec" />
+  {:else}
+    <circle cx={x} cy={y} r="3.5" class="pin" style="stroke: {pinColor(kind)}" />
+  {/if}
+{/snippet}
+
 <div class="graph">
   <div class="canvas">
     <div class="toolbar">
@@ -190,15 +275,15 @@
           </g>
         {/each}
 
-        {#each wires as w (w.link.from + w.link.fromOutput + w.link.to + w.link.toInput + w.link.status)}
-          <path d={w.d} class="wire {w.link.status ?? ''}" />
+        {#each wires as w (w.link.from + w.link.fromPin + w.link.to + w.link.toPin + w.link.status)}
+          <path d={w.d} class="wire {w.link.status ?? ''}" class:exec={w.exec} style="--wire: {w.color}" />
         {/each}
 
         {#each nodes as b (b.node.id)}
           {@const n = b.node}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <g
-            class="node {n.kind} {single ? '' : (n.status ?? '')}"
+            class="node {n.kind} h-{headerKind(n)} {single ? '' : (n.status ?? '')}"
             class:selected={selected === n.id}
             onclick={() => (selected = n.id)}
             onpointerdown={(e) => e.stopPropagation()}
@@ -215,18 +300,21 @@
                 {#if color}<rect x={n.x + 8} y={n.y + HEADER + 3} width="10" height="10" rx="2" fill={color} class="sw" />{/if}
                 <text x={n.x + (color ? 22 : 8)} y={n.y + HEADER + 12} class="sub">{clip(n.subtitle, b.w - (color ? 30 : 16))}</text>
               {/if}
-              {#each n.inputs as p, i (p.name)}
+              {#each n.inputs as p, i (p.id)}
                 {@const y = n.y + b.top + i * ROW + ROW / 2}
-                <circle cx={n.x} cy={y} r="3.5" class="pin" />
+                {@render pin(n.x, y, p.kind)}
                 <text x={n.x + 9} y={y + 4} class="pin-label">
-                  {p.name}{#if p.value}<tspan class="pin-value" dx="5">{clip(p.value, 24)}</tspan>{/if}
+                  {p.name}{#if p.value}<tspan class="pin-value" dx={p.name ? 5 : 0}>{clip(p.value, Math.max(4 * CHAR, b.w - 30 - p.name.length * CHAR))}</tspan>{/if}
                 </text>
               {/each}
-              {#each n.outputs as o, i (i)}
+              {#each n.outputs as o, i (o.id)}
                 {@const y = n.y + b.top + i * ROW + ROW / 2}
-                <circle cx={n.x + b.w} cy={y} r="3.5" class="pin" />
-                {#if o}<text x={n.x + b.w - 9} y={y + 4} class="pin-label" text-anchor="end">{o}</text>{/if}
+                {@render pin(n.x + b.w, y, o.kind)}
+                {#if o.name}<text x={n.x + b.w - 9} y={y + 4} class="pin-label" text-anchor="end">{o.name}</text>{/if}
               {/each}
+            {/if}
+            {#if n.comment}
+              <text x={n.x + 2} y={n.y - 8} class="bubble">{clip(n.comment.split("\n")[0], Math.max(b.w, 240))}</text>
             {/if}
             {#if n.moved && !single}
               <text x={n.x + b.w - 6} y={n.y - 4} class="moved" text-anchor="end">moved</text>
@@ -251,11 +339,11 @@
             </button>
           </li>
         {/each}
-        {#each linkChanges as l (l.from + l.fromOutput + l.to + l.toInput)}
+        {#each linkChanges as l (l.from + l.fromPin + l.to + l.toPin)}
           <li>
             <button class="item {l.status}" onclick={() => focus(l.to)}>
               <span class="sign">{SIGN[l.status!]}</span>
-              <span class="label">{titleOf(l.from)} → {titleOf(l.to)}.{l.toInput}</span>
+              <span class="label">{titleOf(l.from)} → {titleOf(l.to)}{pinLabel(l.to, l.toPin)}</span>
               <span class="what dim">link</span>
             </button>
           </li>
@@ -349,9 +437,12 @@
 
   .wire {
     fill: none;
-    stroke: var(--text-dim);
+    stroke: var(--wire, var(--text-dim));
     stroke-width: 1.6;
-    opacity: 0.8;
+    opacity: 0.75;
+  }
+  .wire.exec {
+    stroke-width: 2.4;
   }
   .wire.added {
     stroke: var(--added);
@@ -378,6 +469,22 @@
   }
   .node.result .head {
     fill: color-mix(in srgb, var(--accent) 30%, var(--bg-2));
+  }
+  .node.h-event .head {
+    fill: #6e1f1f;
+  }
+  .node.h-call .head {
+    fill: #1f3d6e;
+  }
+  .node.h-pure .head {
+    fill: #2c5a32;
+  }
+  .node.h-entry .head {
+    fill: #5a2c6e;
+  }
+  .node.h-flow .head,
+  .node.h-variable .head {
+    fill: #3a3a3a;
   }
   .node.added .body {
     stroke: var(--added);
@@ -430,6 +537,16 @@
   }
   .pin-value {
     fill: var(--text-dim);
+  }
+  .pin.exec {
+    fill: var(--bg);
+    stroke: #f2f2f2;
+    stroke-width: 1.4;
+  }
+  .bubble {
+    fill: var(--text-dim);
+    font-size: 11px;
+    font-style: italic;
   }
   .moved {
     fill: var(--text-dim);

@@ -9,6 +9,7 @@ mod diff;
 mod graph;
 mod material;
 mod objects;
+mod pins;
 mod package;
 mod props;
 mod reader;
@@ -52,6 +53,9 @@ pub struct Object {
     /// The same properties as a typed tree, for building graphs.
     #[serde(skip)]
     pub(crate) tree: Option<Vec<props::Property>>,
+    /// Blueprint graph nodes: their pins.
+    #[serde(skip)]
+    pub(crate) pins: Option<Vec<pins::RawPin>>,
 }
 
 /// Everything stage 1 reads from a package.
@@ -71,9 +75,9 @@ pub struct AssetInfo {
     pub references: Vec<String>,
     /// For material instances: parent and overridden parameters.
     pub material_parameters: Option<Vec<MaterialParameter>>,
-    /// For materials and material functions: the node graph.
+    /// Node graphs: the material graph, or a Blueprint's graphs.
     #[serde(skip)]
-    pub graph: Option<Graph>,
+    pub graphs: Vec<Graph>,
     #[serde(skip)]
     pub thumbnail: Option<Thumbnail>,
     /// Parts that could not be read; what is present is still valid.
@@ -117,15 +121,19 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let tree = names.as_ref().and_then(|names| {
+            let read = names.as_ref().and_then(|names| {
                 let ctx = props::Ctx { names, res: &res, soft_paths: &soft_paths, ue5: summary.ue5 };
                 let class = res.name(e.class).unwrap_or("");
-                let tree = read_properties(data, e, class, &ctx);
-                if tree.is_none() && !props::fully_native(class) {
+                let read = read_properties(data, e, class, &ctx, summary.filter_editor_only());
+                if read.is_none() && !props::fully_native(class) {
                     unreadable += 1;
                 }
-                tree
+                read
             });
+            let (tree, pins) = match read {
+                Some((t, p)) => (Some(t), p),
+                None => (None, None),
+            };
             let properties = tree.as_ref().map(|t| {
                 let mut flat = Vec::new();
                 props::flatten(t, "", &mut flat);
@@ -136,6 +144,7 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
                 class: res.name(e.class).unwrap_or("Class").to_string(),
                 properties,
                 tree,
+                pins,
             }
         })
         .collect();
@@ -152,7 +161,10 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
         .filter(|c| material::is_material_instance(c))
         .map(|_| material::parameters(&objects));
 
-    let graph = graph::material_graph(asset_class.as_deref(), asset_name.as_deref(), &objects);
+    let graphs = match graph::material_graph(asset_class.as_deref(), asset_name.as_deref(), &objects) {
+        Some(g) => vec![g],
+        None => graph::blueprint_graphs(asset_name.as_deref(), &objects),
+    };
 
     let mut references: Vec<String> = imports
         .iter()
@@ -178,23 +190,32 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
         objects,
         references,
         material_parameters,
-        graph,
+        graphs,
         thumbnail,
         warnings,
     })
 }
 
 /// Reads and flattens the tagged properties of one export.
-fn read_properties(data: &[u8], e: &objects::Export, class: &str, ctx: &props::Ctx) -> Option<Vec<props::Property>> {
+/// Reads the tagged properties of one export, and for graph nodes their pins.
+fn read_properties(
+    data: &[u8],
+    e: &objects::Export,
+    class: &str,
+    ctx: &props::Ctx,
+    filtered: bool,
+) -> Option<(Vec<props::Property>, Option<Vec<pins::RawPin>>)> {
     if e.serial_size <= 0 {
-        return Some(Vec::new());
+        return Some((Vec::new(), None));
     }
     let end = e.serial_offset.checked_add(e.serial_size)?;
     if e.serial_offset < 0 || end as u64 > data.len() as u64 {
         return None;
     }
     let mut r = reader::Reader::new(&data[e.serial_offset as usize..end as usize]);
-    props::read_object_of_class(&mut r, class, ctx).ok()
+    let tree = props::read_object_of_class(&mut r, class, ctx).ok()?;
+    let pins = if pins::has_pins(class) { pins::read_pins(&r, ctx, filtered) } else { None };
+    Some((tree, pins))
 }
 
 /// The export that is "the asset": flagged `bIsAsset`, else the first top-level object
@@ -251,4 +272,38 @@ pub fn debug_property_errors(data: &[u8]) -> Result<Vec<(String, String, String)
         }
     }
     Ok(out)
+}
+
+/// Debugging aid: pins of every graph node, `None` where they could not be read.
+#[doc(hidden)]
+pub fn debug_pins(data: &[u8]) -> Result<(i32, i32, Vec<(String, String, Option<Vec<String>>)>)> {
+    let info = read(data)?;
+    let out = info
+        .objects
+        .iter()
+        .filter(|o| pins::has_pins(&o.class))
+        .map(|o| {
+            let pins = o.pins.as_ref().map(|ps| {
+                ps.iter()
+                    .map(|p| {
+                        format!(
+                            "{}{} [{}{}{}] {}{}{}{} -> {:?}",
+                            if p.output { "OUT " } else { "IN  " },
+                            p.name,
+                            p.category,
+                            if p.sub_category.is_empty() || p.sub_category == "None" { String::new() } else { format!("/{}", p.sub_category) },
+                            p.sub_object.as_deref().map(|s| format!(" {s}")).unwrap_or_default(),
+                            if p.friendly_name.is_empty() { String::new() } else { format!("\"{}\" ", p.friendly_name) },
+                            if p.default_value.is_empty() { String::new() } else { format!("= {} ", p.default_value) },
+                            if p.hidden { "hidden " } else { "" },
+                            if p.advanced { "advanced " } else { "" },
+                            p.linked_to,
+                        )
+                    })
+                    .collect()
+            });
+            (o.path.clone(), o.class.clone(), pins)
+        })
+        .collect();
+    Ok((info.file_version_ue4, info.file_version_ue5, out))
 }

@@ -8,6 +8,7 @@
     type AssetSide,
     type AssetSource,
     type ChangeKind,
+    type GraphDiff,
     type ObjectPropertyChanges,
   } from "../api";
   import NodeGraph from "./NodeGraph.svelte";
@@ -55,6 +56,7 @@
       data = null;
       showAll = false;
       tab = null;
+      graphName = null;
     }
     error = null;
     let stale = false;
@@ -78,11 +80,14 @@
   const referenceChanges = $derived(data?.diff?.references ?? []);
   const propertyChanges = $derived(data?.diff?.properties ?? []);
   const parameterRows = $derived(data?.diff?.parameters ?? []);
-  const graphData = $derived(data?.diff?.graph?.nodes.length ? data.diff.graph : null);
-  const graphChanges = $derived(
-    graphData
-      ? graphData.nodes.filter((n) => n.status || n.moved).length + graphData.links.filter((l) => l.status).length
-      : 0,
+  const graphs = $derived((data?.diff?.graphs ?? []).filter((g) => g.nodes.length));
+  const changesIn = (g: GraphDiff) =>
+    g.nodes.filter((n) => n.status || n.moved).length + g.links.filter((l) => l.status).length;
+  const graphChanges = $derived(graphs.reduce((n, g) => n + changesIn(g), 0));
+  /** Chosen graph by name; null picks the first one with changes. */
+  let graphName = $state<string | null>(null);
+  const graphData = $derived(
+    graphs.find((g) => g.name === graphName) ?? graphs.find((g) => changesIn(g) && !single) ?? graphs[0] ?? null,
   );
   const shownTab = $derived(graphData ? (tab ?? (graphChanges && !single ? "graph" : "details")) : "details");
   const parameterChanged = $derived(parameterRows.some((p) => p.status));
@@ -140,7 +145,26 @@
       </div>
     {/if}
     {#if shownTab === "graph" && graphData}
-      <div class="graph-wrap"><NodeGraph graph={graphData} single={single || !data.before || !data.after} /></div>
+      {#if graphs.length > 1}
+        <div class="graph-tabs">
+          {#each graphs as g (g.name)}
+            {@const n = changesIn(g)}
+            <button
+              class="ghost tiny {g.status ?? ''}"
+              class:active={g === graphData}
+              title={g.name}
+              onclick={() => (graphName = g.name)}
+            >
+              {g.name.split(".").pop()}{#if n && !single}<span class="badge">{n}</span>{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <div class="graph-wrap">
+        {#key graphData.name}
+          <NodeGraph graph={graphData} single={single || !data.before || !data.after} />
+        {/key}
+      </div>
     {:else}
     <div class="body">
       <div class="sides">
@@ -337,6 +361,24 @@
     font-size: 10px;
     background: var(--modified);
     color: var(--bg);
+  }
+  .graph-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .graph-tabs .active {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .graph-tabs .added {
+    color: var(--added);
+  }
+  .graph-tabs .removed {
+    color: var(--deleted);
+    text-decoration: line-through;
   }
   .graph-wrap {
     flex: 1;

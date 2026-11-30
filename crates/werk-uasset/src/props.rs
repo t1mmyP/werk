@@ -555,9 +555,22 @@ fn asset_path(pkg: &str, asset: &str, sub: &str) -> String {
     s
 }
 
+pub(crate) fn read_text_pub(r: &mut Reader) -> Result<String> {
+    read_text(r)
+}
+
 /// `FText`: only the common forms are decoded (plain localized string, culture
 /// invariant string); others fail and end up as raw bytes.
 fn read_text(r: &mut Reader) -> Result<String> {
+    read_text_depth(r, 0)
+}
+
+/// `FText` with its history (`ETextHistoryType`). The display form is the
+/// source string, or for formatted texts the pattern with its arguments.
+fn read_text_depth(r: &mut Reader, depth: usize) -> Result<String> {
+    if depth > 8 {
+        return Err(Error::Malformed("text nested too deeply".into()));
+    }
     r.u32()?; // flags
     let history = r.bytes(1)?[0] as i8;
     match history {
@@ -571,6 +584,56 @@ fn read_text(r: &mut Reader) -> Result<String> {
             r.fstring()?;
             r.fstring()
         }
+        1 => {
+            // NamedFormat: pattern + map of name -> argument.
+            let pattern = read_text_depth(r, depth + 1)?;
+            let n = r.count(5)?;
+            let mut args = Vec::with_capacity(n);
+            for _ in 0..n {
+                let key = r.fstring()?;
+                args.push(format!("{key}={}", format_arg(r, depth)?));
+            }
+            Ok(with_args(pattern, args))
+        }
+        2 => {
+            // OrderedFormat: pattern + list of arguments.
+            let pattern = read_text_depth(r, depth + 1)?;
+            let n = r.count(1)?;
+            let args: Result<Vec<String>> = (0..n).map(|_| format_arg(r, depth)).collect();
+            Ok(with_args(pattern, args?))
+        }
+        3 => {
+            // ArgumentFormat: pattern + list of (name, argument).
+            let pattern = read_text_depth(r, depth + 1)?;
+            let n = r.count(5)?;
+            let mut args = Vec::with_capacity(n);
+            for _ in 0..n {
+                let key = r.fstring()?;
+                args.push(format!("{key}={}", format_arg(r, depth)?));
+            }
+            Ok(with_args(pattern, args))
+        }
+        4 | 5 | 6 => {
+            // AsNumber, AsPercent, AsCurrency
+            let currency = if history == 6 { r.fstring()? } else { String::new() };
+            let value = format_arg(r, depth)?;
+            if r.bool32()? {
+                // FNumberFormattingOptions
+                r.skip(4 + 4 + 1 + 4 * 4)?;
+            }
+            r.fstring()?; // target culture
+            Ok(match history {
+                5 => format!("{value}%"),
+                6 => format!("{value} {currency}"),
+                _ => value,
+            })
+        }
+        10 => {
+            // Transform (to lower/upper): source text + transform type.
+            let source = read_text_depth(r, depth + 1)?;
+            r.bytes(1)?;
+            Ok(source)
+        }
         11 => {
             // StringTableEntry: table id (FName) + key; shown as the key.
             r.skip(8)?;
@@ -578,6 +641,23 @@ fn read_text(r: &mut Reader) -> Result<String> {
         }
         _ => Err(Error::Unsupported(format!("text history {history}"))),
     }
+}
+
+/// `FFormatArgumentValue`: type byte + value.
+fn format_arg(r: &mut Reader, depth: usize) -> Result<String> {
+    Ok(match r.bytes(1)?[0] {
+        0 => r.i64()?.to_string(),
+        1 => (r.i64()? as u64).to_string(),
+        2 => fmt_f(f32_from(r)? as f64),
+        3 => fmt_f(f64::from_bits(r.i64()? as u64)),
+        4 => read_text_depth(r, depth + 1)?,
+        5 => format!("gender {}", r.bytes(1)?[0]),
+        t => return Err(Error::Unsupported(format!("format argument type {t}"))),
+    })
+}
+
+fn with_args(pattern: String, args: Vec<String>) -> String {
+    if args.is_empty() { pattern } else { format!("{pattern} ({})", args.join(", ")) }
 }
 
 /// Reads the package's soft object path list (UE5 1008+).

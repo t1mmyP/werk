@@ -209,9 +209,14 @@ export interface ObjectPropertyChanges {
 }
 
 export interface GraphPin {
+  /** Unique among the node's inputs (or outputs); links refer to it. */
+  id: string;
+  /** Label; empty for unlabeled pins (exec, single outputs). */
   name: string;
-  /** Constant used when nothing is connected (material outputs). */
+  /** Default/constant shown when nothing is connected. */
   value: string | null;
+  /** Pin type for coloring: `exec`, `bool`, `real`, `struct:Vector`, … */
+  kind: string | null;
 }
 
 export interface GraphNode {
@@ -228,7 +233,9 @@ export interface GraphNode {
   height: number | null;
   color: string | null;
   inputs: GraphPin[];
-  outputs: string[];
+  outputs: GraphPin[];
+  /** Blueprint comment bubble. */
+  comment: string | null;
   /** null: unchanged (or a single version without comparison). */
   status: "added" | "removed" | "changed" | null;
   moved: boolean;
@@ -237,13 +244,17 @@ export interface GraphNode {
 
 export interface GraphLink {
   from: string;
-  fromOutput: number;
+  fromPin: string;
   to: string;
-  toInput: string;
+  toPin: string;
   status: "added" | "removed" | "changed" | null;
 }
 
 export interface GraphDiff {
+  /** `Material Graph`, `EventGraph`, a function name, … */
+  name: string;
+  /** The whole graph was added or removed. */
+  status: "added" | "removed" | "changed" | null;
   nodes: GraphNode[];
   links: GraphLink[];
 }
@@ -256,7 +267,7 @@ export interface AssetCompare {
     references: AssetChange[];
     properties: ObjectPropertyChanges[];
     parameters: ParameterChange[];
-    graph: GraphDiff | null;
+    graphs: GraphDiff[];
   } | null;
 }
 

@@ -5,6 +5,7 @@
 
 use crate::{Error, Result};
 
+#[derive(Clone)]
 pub(crate) struct Reader<'a> {
     data: &'a [u8],
     pos: usize,

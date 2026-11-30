@@ -144,6 +144,7 @@ mod tests {
             class: class.into(),
             properties: Some(props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()),
             tree: None,
+            pins: None,
         }
     }
 

@@ -12,7 +12,7 @@ fn main() {
             continue;
         }
         println!("\n== {path} ({class}) {} bytes", bytes.len());
-        for (i, chunk) in bytes.chunks(16).enumerate().take(64) {
+        for (i, chunk) in bytes.chunks(16).enumerate().take(std::env::var("ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(64)) {
             let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
             let ascii: String = chunk.iter().map(|&b| if (32..127).contains(&b) { b as char } else { '.' }).collect();
             println!("{:5x}  {:<48} {ascii}", i * 16, hex.join(" "));
