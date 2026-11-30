@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
   import {
     api,
     errorText,
@@ -10,6 +11,9 @@
     type StatusEntry,
   } from "./api";
   import DiffView from "./DiffView.svelte";
+  import Icon from "./Icon.svelte";
+  import ImageCompare, { type Side } from "./preview/ImageCompare.svelte";
+  import { hasTextSource, previewKind } from "./preview/kinds";
 
   let {
     info,
@@ -127,6 +131,75 @@
   const unstagingCount = $derived(movingInto("unstaged"));
   const idle = (rows: Row[]) => rows.filter((r) => !r.moving).map((r) => r.path);
 
+  // ---- Tree view: the lists grouped by folder. Folders with a single subfolder
+  // and no files of their own are merged into one row ("Assets/Textures").
+  const VIEW_KEY = "werk.changes.view";
+  let treeView = $state(localStorage.getItem(VIEW_KEY) === "tree");
+  $effect(() => localStorage.setItem(VIEW_KEY, treeView ? "tree" : "list"));
+  /** Collapsed folders, keyed `${list}:${path}`. */
+  let collapsed = $state(new Set<string>());
+
+  type Item =
+    | { type: "dir"; path: string; label: string; depth: number; files: Row[] }
+    | { type: "file"; row: Row; depth: number };
+  type Dir = { path: string; dirs: Map<string, Dir>; files: Row[] };
+
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+  const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+
+  function treeItems(k: ListKey, rows: Row[]): Item[] {
+    const root: Dir = { path: "", dirs: new Map(), files: [] };
+    for (const r of rows) {
+      let d = root;
+      for (const part of r.path.split("/").slice(0, -1)) {
+        let next = d.dirs.get(part);
+        if (!next) {
+          next = { path: d.path ? `${d.path}/${part}` : part, dirs: new Map(), files: [] };
+          d.dirs.set(part, next);
+        }
+        d = next;
+      }
+      d.files.push(r);
+    }
+    const filesIn = (d: Dir): Row[] => [...[...d.dirs.values()].flatMap(filesIn), ...d.files];
+    const out: Item[] = [];
+    const walk = (d: Dir, depth: number) => {
+      for (const name of [...d.dirs.keys()].sort(byName)) {
+        let sub = d.dirs.get(name)!;
+        let label = name;
+        while (sub.dirs.size === 1 && sub.files.length === 0) {
+          const [childName, child] = [...sub.dirs][0];
+          label += `/${childName}`;
+          sub = child;
+        }
+        out.push({ type: "dir", path: sub.path, label, depth, files: filesIn(sub) });
+        if (!collapsed.has(`${k}:${sub.path}`)) walk(sub, depth + 1);
+      }
+      for (const row of [...d.files].sort((a, b) => byName(baseName(a.path), baseName(b.path)))) {
+        out.push({ type: "file", row, depth });
+      }
+    };
+    walk(root, 0);
+    return out;
+  }
+
+  const unstagedTree = $derived(treeView ? treeItems("unstaged", unstaged) : []);
+  const stagedTree = $derived(treeView ? treeItems("staged", staged) : []);
+  const treeOf = (k: ListKey) => (k === "staged" ? stagedTree : unstagedTree);
+
+  /** Files in the order they are shown, for Shift+click ranges. */
+  function visibleOf(k: ListKey): Row[] {
+    if (!treeView) return listOf(k);
+    return treeOf(k).flatMap((it) => (it.type === "file" ? [it.row] : []));
+  }
+
+  function toggleDir(k: ListKey, path: string) {
+    const key = `${k}:${path}`;
+    const next = new Set(collapsed);
+    if (!next.delete(key)) next.add(key);
+    collapsed = next;
+  }
+
   // The selected paths that still exist in their list, in list order.
   const selection = $derived.by(() => {
     const set = new Set(selPaths);
@@ -152,7 +225,7 @@
     const additive = ev.ctrlKey || ev.metaKey;
     if (k !== selList) return selectOnly(k, path);
     if (ev.shiftKey) {
-      const paths = listOf(k).map((r) => r.path);
+      const paths = visibleOf(k).map((r) => r.path);
       const from = anchor ? paths.indexOf(anchor) : -1;
       const to = paths.indexOf(path);
       const range = from < 0 ? [path] : paths.slice(Math.min(from, to), Math.max(from, to) + 1);
@@ -270,13 +343,37 @@
       return;
     }
     let cancelled = false;
-    diffLoading = diff === null;
+    // Untracked: reading `diff` here would re-run this effect on every load.
+    diffLoading = untrack(() => diff) === null;
     api
       .workingFileDiff(path, isStaged)
       .then((d) => !cancelled && (diff = d))
       .catch((e) => !cancelled && onError(errorText(e)))
       .finally(() => !cancelled && (diffLoading = false));
     return () => (cancelled = true);
+  });
+
+  // ---- Image preview: changed images are shown before/after instead of a diff.
+  const shownRow = $derived(shownPath ? (listOf(selList).find((r) => r.path === shownPath) ?? null) : null);
+  /** Text formats (SVG) can switch between the preview and the text diff. */
+  let showDiff = $state(false);
+
+  const compare = $derived.by(() => {
+    const r = shownRow;
+    if (!r) return null;
+    const pk = previewKind(r.path);
+    if (pk !== "image" && pk !== "tga") return null;
+    const isStaged = selList === "staged";
+    const side = (label: string, path: string, source: "head" | "index" | "workdir"): Side => ({
+      label,
+      path,
+      load: () => api.workingFileBytes(path, source),
+    });
+    const beforePath = r.oldPath ?? r.path;
+    const isNew = r.kind === "added" || r.kind === "untracked";
+    const before = isNew ? null : side("Before", beforePath, isStaged ? "head" : "index");
+    const after = r.kind === "deleted" ? null : side("After", r.path, isStaged ? "index" : "workdir");
+    return { row: r, before, after };
   });
 
   async function discard(paths: string[]) {
@@ -325,6 +422,91 @@
   </div>
 {/snippet}
 
+{#snippet rowButtons(k: ListKey, paths: string[], label: string)}
+  {#if k === "unstaged"}
+    <button class="ghost small row-btn" title={label ? "Discard " + label : "Discard"}
+      onclick={(ev) => { ev.stopPropagation(); discard(paths); }}>↺</button>
+    <button class="ghost small row-btn" title={label ? "Stage " + label : "Stage"}
+      onclick={(ev) => { ev.stopPropagation(); move("stage", paths); }}>+</button>
+  {:else}
+    <button class="ghost small row-btn" title={label ? "Unstage " + label : "Unstage"}
+      onclick={(ev) => { ev.stopPropagation(); move("unstage", paths); }}>−</button>
+  {/if}
+{/snippet}
+
+{#snippet fileRow(k: ListKey, r: Row, depth: number | null)}
+  <li
+    class:selected={isSelected(k, r.path)}
+    class:moving={r.moving}
+    class:from-below={r.moving && k === "unstaged"}
+    class:from-above={r.moving && k === "staged"}
+    style:padding-left={depth === null ? null : `${28 + depth * 14}px`}
+    onpointerdown={(ev) => onRowDown(ev, k, r)}
+    onclick={(ev) => select(ev, k, r.path)}
+    ondblclick={() => !r.moving && move(k === "unstaged" ? "stage" : "unstage", [r.path])}
+  >
+    <span class="kind kind-{r.kind}">{KIND_LETTER[r.kind]}</span>
+    {#if depth === null}
+      <span class="path" title={r.path}>{r.oldPath ? `${r.oldPath} → ` : ""}{r.path}</span>
+    {:else}
+      <span class="path" title={r.oldPath ? `${r.oldPath} → ${r.path}` : r.path}>
+        {baseName(r.path)}{#if r.oldPath}<span class="dim"> ← {r.oldPath}</span>{/if}
+      </span>
+    {/if}
+    {#if r.moving}
+      <span class="spin" title={k === "staged" ? "Staging…" : "Unstaging…"}></span>
+    {:else}
+      {@render rowButtons(k, targets(k, r.path), "")}
+    {/if}
+  </li>
+{/snippet}
+
+{#snippet rows(k: ListKey)}
+  {#if treeView}
+    {#each treeOf(k) as it (it.type === "dir" ? `dir:${it.path}` : it.row.path)}
+      {#if it.type === "dir"}
+        {@const open = !collapsed.has(`${k}:${it.path}`)}
+        {@const free = idle(it.files)}
+        <li class="dir" style:padding-left="{10 + it.depth * 14}px" title={it.path}
+          onclick={(ev) => { ev.stopPropagation(); toggleDir(k, it.path); }}>
+          <span class="chev" class:open><Icon name="chevron" size={12} /></span>
+          <span class="folder"><Icon name="folder" size={14} /></span>
+          <span class="path">{it.label}</span>
+          <span class="dir-count dim">{it.files.length.toLocaleString()}</span>
+          {#if free.length}{@render rowButtons(k, free, "folder")}{/if}
+        </li>
+      {:else}
+        {@render fileRow(k, it.row, it.depth)}
+      {/if}
+    {:else}
+      {@render emptyRow(k)}
+    {/each}
+  {:else}
+    {#each listOf(k) as r (r.path)}
+      {@render fileRow(k, r, null)}
+    {:else}
+      {@render emptyRow(k)}
+    {/each}
+  {/if}
+{/snippet}
+
+{#snippet emptyRow(k: ListKey)}
+  {#if k === "unstaged"}
+    <li class="dim empty">{dropTarget === "unstaged" ? "Drop to unstage" : "Working tree clean"}</li>
+  {:else}
+    <li class="dim empty">{dropTarget === "staged" ? "Drop to stage" : "Nothing staged"}</li>
+  {/if}
+{/snippet}
+
+{#snippet diffActions()}
+  {#if compare && hasTextSource(compare.row.path)}
+    <div class="switch">
+      <button class="ghost tiny" class:active={!showDiff} onclick={() => (showDiff = false)}>Preview</button>
+      <button class="ghost tiny" class:active={showDiff} onclick={() => (showDiff = true)}>Diff</button>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="changes" class:dragging={!!drag}>
   <div class="files">
     <section
@@ -337,6 +519,9 @@
       <div class="pane-title">
         Unstaged <span class="count">{unstaged.length}</span>
         <span class="spacer"></span>
+        <button class="ghost small icon-btn" title={treeView ? "Show as list" : "Show as folder tree"}
+          aria-label={treeView ? "Show as list" : "Show as folder tree"}
+          onclick={() => (treeView = !treeView)}><Icon name={treeView ? "list" : "tree"} size={13} /></button>
         <button class="ghost small" disabled={busy || !idle(unstaged).length}
           onclick={() => discard(idle(unstaged))}>Discard all</button>
         <button class="small" disabled={!idle(unstaged).length}
@@ -344,29 +529,7 @@
       </div>
       {#if unstagingCount}{@render progress(`Unstaging ${plural(unstagingCount)}…`)}{/if}
       <ul onclick={onListClick}>
-        {#each unstaged as r (r.path)}
-          <li
-            class:selected={isSelected("unstaged", r.path)}
-            class:moving={r.moving}
-            class:from-below={r.moving}
-            onpointerdown={(ev) => onRowDown(ev, "unstaged", r)}
-            onclick={(ev) => select(ev, "unstaged", r.path)}
-            ondblclick={() => !r.moving && move("stage", [r.path])}
-          >
-            <span class="kind kind-{r.kind}">{KIND_LETTER[r.kind]}</span>
-            <span class="path" title={r.path}>{r.path}</span>
-            {#if r.moving}
-              <span class="spin" title="Unstaging…"></span>
-            {:else}
-              <button class="ghost small row-btn" title="Discard"
-                onclick={(ev) => { ev.stopPropagation(); discard(targets("unstaged", r.path)); }}>↺</button>
-              <button class="ghost small row-btn" title="Stage"
-                onclick={(ev) => { ev.stopPropagation(); move("stage", targets("unstaged", r.path)); }}>+</button>
-            {/if}
-          </li>
-        {:else}
-          <li class="dim empty">{dropTarget === "unstaged" ? "Drop to unstage" : "Working tree clean"}</li>
-        {/each}
+        {@render rows("unstaged")}
       </ul>
     </section>
 
@@ -385,27 +548,7 @@
       </div>
       {#if stagingCount}{@render progress(`Staging ${plural(stagingCount)}…`)}{/if}
       <ul onclick={onListClick}>
-        {#each staged as r (r.path)}
-          <li
-            class:selected={isSelected("staged", r.path)}
-            class:moving={r.moving}
-            class:from-above={r.moving}
-            onpointerdown={(ev) => onRowDown(ev, "staged", r)}
-            onclick={(ev) => select(ev, "staged", r.path)}
-            ondblclick={() => !r.moving && move("unstage", [r.path])}
-          >
-            <span class="kind kind-{r.kind}">{KIND_LETTER[r.kind]}</span>
-            <span class="path" title={r.path}>{r.oldPath ? `${r.oldPath} → ` : ""}{r.path}</span>
-            {#if r.moving}
-              <span class="spin" title="Staging…"></span>
-            {:else}
-              <button class="ghost small row-btn" title="Unstage"
-                onclick={(ev) => { ev.stopPropagation(); move("unstage", targets("staged", r.path)); }}>−</button>
-            {/if}
-          </li>
-        {:else}
-          <li class="dim empty">{dropTarget === "staged" ? "Drop to stage" : "Nothing staged"}</li>
-        {/each}
+        {@render rows("staged")}
       </ul>
     </section>
 
@@ -429,7 +572,19 @@
   </div>
 
   <div class="diff-pane">
-    <DiffView {diff} loading={diffLoading} />
+    {#if compare && !showDiff}
+      <ImageCompare
+        path={compare.row.path}
+        oldPath={compare.row.oldPath}
+        kind={compare.row.kind}
+        before={compare.before}
+        after={compare.after}
+        reloadKey={status}
+        actions={diffActions}
+      />
+    {:else}
+      <DiffView {diff} loading={diffLoading} actions={compare ? diffActions : undefined} />
+    {/if}
   </div>
 </div>
 
@@ -522,6 +677,41 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .icon-btn {
+    display: flex;
+    align-items: center;
+    padding: 2px 5px;
+  }
+  li.dir {
+    gap: 4px;
+  }
+  .chev {
+    width: 12px;
+    flex: none;
+    display: flex;
+    color: var(--text-dim);
+    transform: rotate(-90deg);
+    transition: transform 0.1s;
+  }
+  .chev.open {
+    transform: none;
+  }
+  .folder {
+    flex: none;
+    display: flex;
+    margin-right: 2px;
+  }
+  .dir-count {
+    font-size: 11px;
+  }
+  .switch {
+    display: flex;
+    gap: 2px;
+  }
+  .switch .active {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .row-btn {
     visibility: hidden;

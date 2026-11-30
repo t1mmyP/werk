@@ -160,3 +160,24 @@ fn create_push_and_delete_tags() {
     repo.delete_tag("v0.1", false).unwrap();
     assert_eq!(tags_on(&first), ["v0.1-notes"]);
 }
+
+#[test]
+fn working_file_bytes_reads_head_index_and_workdir() {
+    let (dir, repo) = setup();
+    std::fs::create_dir(dir.path().join("tex")).unwrap();
+    std::fs::write(dir.path().join("tex/a.bin"), b"v1").unwrap();
+    repo.stage(&["tex/a.bin".into()]).unwrap();
+    repo.commit("Initial", false).unwrap();
+
+    std::fs::write(dir.path().join("tex/a.bin"), b"v2").unwrap();
+    repo.stage(&["tex/a.bin".into()]).unwrap();
+    std::fs::write(dir.path().join("tex/a.bin"), b"v3").unwrap();
+
+    assert_eq!(repo.working_file_bytes("tex/a.bin", "head").unwrap(), b"v1");
+    assert_eq!(repo.working_file_bytes("tex/a.bin", "index").unwrap(), b"v2");
+    assert_eq!(repo.working_file_bytes("tex/a.bin", "workdir").unwrap(), b"v3");
+
+    assert!(repo.working_file_bytes("../outside", "workdir").is_err());
+    assert!(repo.working_file_bytes("tex/missing.bin", "index").is_err());
+    assert!(repo.working_file_bytes("tex/a.bin", "nope").is_err());
+}

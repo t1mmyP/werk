@@ -12,6 +12,9 @@ use crate::error::{Error, Result};
 use crate::graph;
 use crate::types::*;
 
+/// Largest file the preview commands hand to the UI.
+const MAX_PREVIEW_BYTES: u64 = 512 * 1024 * 1024;
+
 /// Read access to a repository (libgit2) plus a [`GitCli`] for mutations.
 ///
 /// `Repo` is cheap to open; callers may open one per operation instead of
@@ -400,10 +403,48 @@ impl Repo {
     /// A Git LFS pointer is resolved to the real object when it is in the local
     /// LFS store; otherwise this fails, since previewing the pointer is useless.
     pub fn commit_file_bytes(&self, id: &str, path: &str) -> Result<Vec<u8>> {
-        const MAX_BYTES: u64 = 512 * 1024 * 1024;
         let entry = self.resolve_commit(id)?.tree()?.get_path(Path::new(path))?;
         let blob = self.inner.find_blob(entry.id())?;
-        let data = blob.content();
+        self.preview_bytes(blob.content())
+    }
+
+    /// Raw bytes of a file in the working copy, for previews in the changes view.
+    /// `source` picks the version: `"head"` (last commit), `"index"` (staged) or
+    /// `"workdir"` (on disk). LFS pointers are resolved like in [`Self::commit_file_bytes`].
+    pub fn working_file_bytes(&self, path: &str, source: &str) -> Result<Vec<u8>> {
+        let rel = Path::new(path);
+        if rel.is_absolute() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+            return Err(Error::Other(format!("invalid path: {path}")));
+        }
+        match source {
+            "head" => {
+                let tree = self.inner.head()?.peel_to_tree()?;
+                let blob = self.inner.find_blob(tree.get_path(rel)?.id())?;
+                self.preview_bytes(blob.content())
+            }
+            "index" => {
+                let index = self.inner.index()?;
+                let entry = index
+                    .get_path(rel, 0)
+                    .ok_or_else(|| Error::Other(format!("{path} is not in the index")))?;
+                let blob = self.inner.find_blob(entry.id)?;
+                self.preview_bytes(blob.content())
+            }
+            "workdir" => {
+                let full = self.workdir.join(rel);
+                if std::fs::metadata(&full)?.len() > MAX_PREVIEW_BYTES {
+                    return Err(Error::Other("file is too large to preview".into()));
+                }
+                self.preview_bytes(&std::fs::read(&full)?)
+            }
+            other => Err(Error::Other(format!("unknown file source: {other}"))),
+        }
+    }
+
+    /// Turns stored file content into previewable bytes: resolves a Git LFS pointer
+    /// to the real object when it is in the local LFS store (otherwise this fails,
+    /// since previewing the pointer is useless) and enforces the size limit.
+    fn preview_bytes(&self, data: &[u8]) -> Result<Vec<u8>> {
         if data.len() < 1024 && data.starts_with(b"version https://git-lfs") {
             let oid = std::str::from_utf8(data)
                 .ok()
@@ -424,12 +465,12 @@ impl Repo {
                     Error::Other("this file is stored in Git LFS and has not been downloaded".into())
                 })?
                 .len();
-            if len > MAX_BYTES {
+            if len > MAX_PREVIEW_BYTES {
                 return Err(Error::Other("file is too large to preview".into()));
             }
             return Ok(std::fs::read(&object)?);
         }
-        if data.len() as u64 > MAX_BYTES {
+        if data.len() as u64 > MAX_PREVIEW_BYTES {
             return Err(Error::Other("file is too large to preview".into()));
         }
         Ok(data.to_vec())
