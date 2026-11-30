@@ -4,9 +4,11 @@
 //! (large status scans, network fetches) never freeze the window.
 
 mod clone;
+mod home;
 mod new_project;
 mod project;
 mod settings;
+mod tracker;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,7 +16,9 @@ use std::sync::Mutex;
 use serde::Serialize;
 use werk_accounts::oauth::{self, DeviceCode, PollResult};
 use werk_accounts::{Account, AppSettings, ProjectSettings, Provider, Store, VerifiedIdentity};
-use werk_git::{BranchInfo, CommitDetails, FileDiff, GraphRow, Repo, RepoInfo, StatusEntry};
+use werk_git::{
+    BranchInfo, CommitDetails, FileContent, FileDiff, GraphRow, Repo, RepoInfo, StatusEntry, TreeEntry,
+};
 use tauri::{Manager, State};
 
 struct AppState {
@@ -181,6 +185,35 @@ async fn commit_file_diff(
     path: String,
 ) -> CmdResult<Option<FileDiff>> {
     with_repo(state, move |r| r.commit_file_diff(&id, &path)).await
+}
+
+#[tauri::command]
+async fn commit_tree_dir(
+    state: State<'_, AppState>,
+    id: String,
+    dir: String,
+) -> CmdResult<Vec<TreeEntry>> {
+    with_repo(state, move |r| r.commit_tree_dir(&id, &dir)).await
+}
+
+#[tauri::command]
+async fn commit_file_content(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CmdResult<FileContent> {
+    with_repo(state, move |r| r.commit_file_content(&id, &path)).await
+}
+
+/// Raw file bytes for previews, sent as a binary IPC response (an ArrayBuffer in JS).
+#[tauri::command]
+async fn commit_file_bytes(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CmdResult<tauri::ipc::Response> {
+    let bytes = with_repo(state, move |r| r.commit_file_bytes(&id, &path)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -522,6 +555,9 @@ pub fn run() {
             log,
             commit_details,
             commit_file_diff,
+            commit_tree_dir,
+            commit_file_content,
+            commit_file_bytes,
             working_file_diff,
             stage,
             unstage,
@@ -544,6 +580,26 @@ pub fn run() {
             github_login_poll,
             project_settings,
             save_project_settings,
+            home::project_readme,
+            home::repo_stats,
+            home::repo_access,
+            home::invite_people,
+            tracker::tracker_context,
+            tracker::tracker_list,
+            tracker::tracker_detail,
+            tracker::tracker_comment,
+            tracker::tracker_update,
+            tracker::tracker_create,
+            tracker::tracker_merge,
+            tracker::tracker_labels,
+            tracker::tracker_set_labels,
+            tracker::tracker_checkout,
+            tracker::release_list,
+            tracker::release_create,
+            tracker::release_update,
+            tracker::release_delete,
+            tracker::release_generate_notes,
+            tracker::local_tags,
             project::project_overview,
             project::setup_project,
             project::project_meta,

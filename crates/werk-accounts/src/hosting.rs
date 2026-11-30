@@ -81,14 +81,14 @@ pub fn can_invite(provider: Provider) -> bool {
     matches!(provider, Provider::GitHub | Provider::GitLab | Provider::Gitea)
 }
 
-struct Api {
+pub(crate) struct Api {
     agent: ureq::Agent,
     base: String,
     auth: (&'static str, String),
 }
 
 impl Api {
-    fn for_account(account: &Account) -> Result<Self> {
+    pub(crate) fn for_account(account: &Account) -> Result<Self> {
         let token = secrets::get_token(&account.id)?
             .ok_or_else(|| Error::Verify(format!("{} has no token – connect the account first", account.label)))?;
         let host = account.host.trim().trim_end_matches('/');
@@ -120,16 +120,23 @@ impl Api {
         format!("{}{path}", self.base)
     }
 
-    fn get(&self, path: &str) -> Result<Value> {
+    pub(crate) fn get(&self, path: &str) -> Result<Value> {
         let url = self.url(path);
         let resp = self.agent.get(&url).header(self.auth.0, &self.auth.1).header("Accept", "application/json").call();
         Self::finish(&url, resp)
     }
 
-    fn send(&self, method: &str, path: &str, body: Value) -> Result<Value> {
+    pub(crate) fn delete(&self, path: &str) -> Result<Value> {
+        let url = self.url(path);
+        let resp = self.agent.delete(&url).header(self.auth.0, &self.auth.1).header("Accept", "application/json").call();
+        Self::finish(&url, resp)
+    }
+
+    pub(crate) fn send(&self, method: &str, path: &str, body: Value) -> Result<Value> {
         let url = self.url(path);
         let req = match method {
             "PUT" => self.agent.put(&url),
+            "PATCH" => self.agent.patch(&url),
             _ => self.agent.post(&url),
         };
         let resp = req.header(self.auth.0, &self.auth.1).header("Accept", "application/json").send_json(body);
@@ -193,11 +200,11 @@ fn error_message(v: &Value) -> String {
     parts.join(" – ")
 }
 
-fn s(v: &Value, key: &str) -> String {
+pub(crate) fn s(v: &Value, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
 }
 
-fn enc(path: &str) -> String {
+pub(crate) fn enc(path: &str) -> String {
     path.replace('%', "%25").replace('/', "%2F").replace(' ', "%20")
 }
 
@@ -529,6 +536,147 @@ fn invite_one(api: &Api, provider: Provider, repo: &str, who: &str, role: Role) 
         }
         _ => unreachable!("checked by can_invite"),
     }
+}
+
+/// Someone with access to a repository (or invited to it).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collaborator {
+    /// Username on the host (GitLab pending invitations: the email address).
+    pub login: String,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub web_url: Option<String>,
+    /// Provider's own name for the access level, e.g. "admin", "Developer".
+    pub role: Option<String>,
+    /// Invited, but has not accepted yet.
+    pub pending: bool,
+}
+
+pub(crate) fn opt(v: &Value, key: &str) -> Option<String> {
+    Some(s(v, key)).filter(|x| !x.is_empty())
+}
+
+fn gitlab_level(level: u64) -> String {
+    match level {
+        0..=9 => "No access",
+        10 => "Guest",
+        11..=19 => "Planner",
+        20 => "Reporter",
+        21..=39 => "Developer",
+        40..=49 => "Maintainer",
+        _ => "Owner",
+    }
+    .to_string()
+}
+
+/// People with access to `repo` (`owner/name`), plus pending invitations where
+/// the provider shows them to the account. Listing usually needs push access;
+/// pending invitations need admin rights and are left out silently otherwise.
+pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>> {
+    let api = Api::for_account(account)?;
+    let mut out = Vec::new();
+    match account.provider {
+        Provider::GitHub => {
+            let v = api.get(&format!("/repos/{repo}/collaborators?per_page=100&affiliation=all"))?;
+            for u in v.as_array().into_iter().flatten() {
+                out.push(Collaborator {
+                    login: s(u, "login"),
+                    name: None,
+                    avatar_url: opt(u, "avatar_url"),
+                    web_url: opt(u, "html_url"),
+                    role: opt(u, "role_name"),
+                    pending: false,
+                });
+            }
+            if let Ok(Value::Array(invites)) = api.get(&format!("/repos/{repo}/invitations?per_page=100")) {
+                for i in invites {
+                    let u = i.get("invitee").cloned().unwrap_or(Value::Null);
+                    out.push(Collaborator {
+                        login: s(&u, "login"),
+                        name: None,
+                        avatar_url: opt(&u, "avatar_url"),
+                        web_url: opt(&u, "html_url"),
+                        role: opt(&i, "permissions"),
+                        pending: true,
+                    });
+                }
+            }
+        }
+        Provider::Gitea => {
+            // The owner is not part of the collaborator list.
+            let info = api.get(&format!("/repos/{repo}"))?;
+            if let Some(owner) = info.get("owner") {
+                out.push(Collaborator {
+                    login: s(owner, "login"),
+                    name: opt(owner, "full_name"),
+                    avatar_url: opt(owner, "avatar_url"),
+                    web_url: opt(owner, "html_url"),
+                    role: Some("owner".into()),
+                    pending: false,
+                });
+            }
+            let v = api.get(&format!("/repos/{repo}/collaborators?limit=50"))?;
+            for u in v.as_array().into_iter().flatten() {
+                out.push(Collaborator {
+                    login: s(u, "login"),
+                    name: opt(u, "full_name"),
+                    avatar_url: opt(u, "avatar_url"),
+                    web_url: opt(u, "html_url"),
+                    role: Some("collaborator".into()),
+                    pending: false,
+                });
+            }
+        }
+        Provider::GitLab => {
+            let project = enc(repo);
+            let v = api.get(&format!("/projects/{project}/members/all?per_page=100"))?;
+            for u in v.as_array().into_iter().flatten() {
+                let level = u.get("access_level").and_then(|l| l.as_u64()).unwrap_or(0);
+                out.push(Collaborator {
+                    login: s(u, "username"),
+                    name: opt(u, "name"),
+                    avatar_url: opt(u, "avatar_url"),
+                    web_url: opt(u, "web_url"),
+                    role: Some(gitlab_level(level)),
+                    pending: false,
+                });
+            }
+            if let Ok(Value::Array(invites)) = api.get(&format!("/projects/{project}/invitations?per_page=100")) {
+                for i in invites {
+                    let level = i.get("access_level").and_then(|l| l.as_u64()).unwrap_or(0);
+                    out.push(Collaborator {
+                        login: s(&i, "invite_email"),
+                        name: None,
+                        avatar_url: None,
+                        web_url: None,
+                        role: Some(gitlab_level(level)),
+                        pending: true,
+                    });
+                }
+            }
+        }
+        Provider::Bitbucket => {
+            let v = api.get(&format!("/repositories/{repo}/permissions-config/users?pagelen=100"))?;
+            for item in v.get("values").and_then(|x| x.as_array()).into_iter().flatten() {
+                let u = item.get("user").cloned().unwrap_or(Value::Null);
+                let links = u.get("links").cloned().unwrap_or(Value::Null);
+                out.push(Collaborator {
+                    login: [s(&u, "nickname"), s(&u, "display_name")].into_iter().find(|x| !x.is_empty()).unwrap_or_default(),
+                    name: opt(&u, "display_name"),
+                    avatar_url: links.get("avatar").and_then(|a| opt(a, "href")),
+                    web_url: links.get("html").and_then(|a| opt(a, "href")),
+                    role: opt(item, "permission"),
+                    pending: false,
+                });
+            }
+        }
+        Provider::Generic => unreachable!("rejected in Api::for_account"),
+    }
+    // Same person listed twice (GitLab: inherited + direct membership).
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|c| !c.login.is_empty() && seen.insert((c.login.to_lowercase(), c.pending)));
+    Ok(out)
 }
 
 /// Repository path as GitLab/Bitbucket want it: lowercase, `-` for spaces.

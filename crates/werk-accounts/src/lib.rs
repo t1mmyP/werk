@@ -15,14 +15,16 @@ pub mod helper;
 pub mod hosting;
 mod model;
 pub mod oauth;
+pub mod releases;
 mod remote;
 pub mod secrets;
 mod store;
+pub mod tracker;
 mod verify;
 
 pub use error::{Error, Result};
 pub use helper::git_auth;
 pub use model::*;
-pub use remote::host_of_url;
+pub use remote::{host_of_url, hosts_match, repo_path_of_url};
 pub use store::Store;
 pub use verify::{verify_token, VerifiedIdentity};

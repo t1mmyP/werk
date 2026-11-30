@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -114,7 +114,8 @@ impl Repo {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone());
-        Ok(RepoInfo { path, name, head_branch, head_commit, is_detached, is_unborn, state, remotes })
+        let last_synced = last_synced(repo.path(), repo.commondir());
+        Ok(RepoInfo { path, name, head_branch, head_commit, is_detached, is_unborn, state, remotes, last_synced })
     }
 
     pub fn status(&self) -> Result<Vec<StatusEntry>> {
@@ -221,12 +222,29 @@ impl Repo {
         }
 
         let labels = self.ref_labels()?;
+        let unpushed = self.unpushed()?;
         let mut commits = Vec::new();
         for oid in walk.take(limit) {
             let commit = repo.find_commit(oid?)?;
-            commits.push(self.commit_info(&commit, &labels));
+            let mut info = self.commit_info(&commit, &labels);
+            info.pushed = !unpushed.contains(&commit.id());
+            commits.push(info);
         }
         Ok(graph::layout(commits))
+    }
+
+    /// Commits on local branches (or HEAD) that no remote-tracking branch has.
+    /// Empty when the repository has no remote at all: there is nowhere to push.
+    fn unpushed(&self) -> Result<HashSet<Oid>> {
+        let repo = &self.inner;
+        if repo.remotes()?.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut walk = repo.revwalk()?;
+        let _ = walk.push_head();
+        walk.push_glob("refs/heads/*")?;
+        walk.hide_glob("refs/remotes/*")?;
+        Ok(walk.filter_map(|o| o.ok()).collect())
     }
 
     fn ref_labels(&self) -> Result<HashMap<Oid, Vec<RefLabel>>> {
@@ -273,6 +291,7 @@ impl Repo {
             committer: sig(commit.committer()),
             parents: commit.parent_ids().map(|p| p.to_string()).collect(),
             refs: labels.get(&commit.id()).cloned().unwrap_or_default(),
+            pushed: true,
         }
     }
 
@@ -300,11 +319,120 @@ impl Repo {
         let commit = self.inner.find_commit(Oid::from_str(id)?)?;
         let labels = self.ref_labels()?;
         let files = diff::changed_files(&self.commit_diff(id, None)?);
-        Ok(CommitDetails { commit: self.commit_info(&commit, &labels), files })
+        let mut info = self.commit_info(&commit, &labels);
+        info.pushed = !self.unpushed()?.contains(&commit.id());
+        Ok(CommitDetails { commit: info, files })
     }
 
     pub fn commit_file_diff(&self, id: &str, path: &str) -> Result<Option<FileDiff>> {
         Ok(diff::file_diffs(&self.commit_diff(id, Some(path))?)?.into_iter().next())
+    }
+
+    /// A commit by id or any revision (`HEAD`, a branch name, ...).
+    fn resolve_commit(&self, rev: &str) -> Result<git2::Commit<'_>> {
+        Ok(self.inner.revparse_single(rev)?.peel_to_commit()?)
+    }
+
+    /// Entries of directory `dir` (`""` for the root) in the tree of commit `id`
+    /// (a commit id or revision such as `HEAD`):
+    /// directories first, then files, each sorted case-insensitively.
+    pub fn commit_tree_dir(&self, id: &str, dir: &str) -> Result<Vec<TreeEntry>> {
+        let root = self.resolve_commit(id)?.tree()?;
+        let dir = dir.trim_matches('/');
+        let tree = if dir.is_empty() {
+            root
+        } else {
+            let entry = root.get_path(Path::new(dir))?;
+            self.inner.find_tree(entry.id())?
+        };
+        let odb = self.inner.odb()?;
+        let mut out: Vec<TreeEntry> = tree
+            .iter()
+            .map(|e| {
+                let name = e.name().unwrap_or_default().to_string();
+                let path = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+                let kind = match (e.kind(), e.filemode()) {
+                    (Some(git2::ObjectType::Tree), _) => TreeEntryKind::Dir,
+                    (Some(git2::ObjectType::Commit), _) => TreeEntryKind::Submodule,
+                    (_, 0o120000) => TreeEntryKind::Symlink,
+                    _ => TreeEntryKind::File,
+                };
+                let size = match kind {
+                    TreeEntryKind::File | TreeEntryKind::Symlink => {
+                        odb.read_header(e.id()).ok().map(|(len, _)| len as u64)
+                    }
+                    _ => None,
+                };
+                TreeEntry { name, path, kind, size }
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            (a.kind != TreeEntryKind::Dir)
+                .cmp(&(b.kind != TreeEntryKind::Dir))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(out)
+    }
+
+    /// Contents of `path` as it was in commit `id`. Text beyond 2 MB is cut off.
+    pub fn commit_file_content(&self, id: &str, path: &str) -> Result<FileContent> {
+        const MAX_BYTES: usize = 2 * 1024 * 1024;
+        let entry = self.resolve_commit(id)?.tree()?.get_path(Path::new(path))?;
+        let blob = self.inner.find_blob(entry.id())?;
+        let data = blob.content();
+        let is_binary = blob.is_binary();
+        let is_lfs_pointer =
+            !is_binary && data.len() < 1024 && data.starts_with(b"version https://git-lfs");
+        let truncated = !is_binary && data.len() > MAX_BYTES;
+        let text = (!is_binary)
+            .then(|| String::from_utf8_lossy(&data[..data.len().min(MAX_BYTES)]).into_owned());
+        Ok(FileContent {
+            path: path.to_string(),
+            size: data.len() as u64,
+            is_binary,
+            is_lfs_pointer,
+            truncated,
+            text,
+        })
+    }
+
+    /// Raw bytes of a file as it was in commit `id`, for previews (images, 3D models).
+    /// A Git LFS pointer is resolved to the real object when it is in the local
+    /// LFS store; otherwise this fails, since previewing the pointer is useless.
+    pub fn commit_file_bytes(&self, id: &str, path: &str) -> Result<Vec<u8>> {
+        const MAX_BYTES: u64 = 512 * 1024 * 1024;
+        let entry = self.resolve_commit(id)?.tree()?.get_path(Path::new(path))?;
+        let blob = self.inner.find_blob(entry.id())?;
+        let data = blob.content();
+        if data.len() < 1024 && data.starts_with(b"version https://git-lfs") {
+            let oid = std::str::from_utf8(data)
+                .ok()
+                .and_then(|t| t.lines().find_map(|l| l.strip_prefix("oid sha256:")))
+                .map(str::trim)
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| Error::Other("malformed Git LFS pointer".into()))?;
+            let object = self
+                .inner
+                .commondir()
+                .join("lfs")
+                .join("objects")
+                .join(&oid[0..2])
+                .join(&oid[2..4])
+                .join(oid);
+            let len = std::fs::metadata(&object)
+                .map_err(|_| {
+                    Error::Other("this file is stored in Git LFS and has not been downloaded".into())
+                })?
+                .len();
+            if len > MAX_BYTES {
+                return Err(Error::Other("file is too large to preview".into()));
+            }
+            return Ok(std::fs::read(&object)?);
+        }
+        if data.len() as u64 > MAX_BYTES {
+            return Err(Error::Other("file is too large to preview".into()));
+        }
+        Ok(data.to_vec())
     }
 
     // ---- mutations (delegated to the git CLI) -------------------------------
@@ -373,4 +501,26 @@ impl Repo {
         };
         Ok(diff::file_diffs(&diff)?.into_iter().next())
     }
+}
+
+/// When the repository last talked to a remote: fetch and pull write `FETCH_HEAD`,
+/// push (and fetch) update the remote-tracking refs.
+fn last_synced(git_dir: &std::path::Path, common_dir: &std::path::Path) -> Option<i64> {
+    fn newest(path: &std::path::Path, out: &mut Option<std::time::SystemTime>) {
+        let Ok(meta) = std::fs::metadata(path) else { return };
+        if meta.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for e in entries.flatten() {
+                    newest(&e.path(), out);
+                }
+            }
+        } else if let Ok(t) = meta.modified() {
+            *out = Some(out.map_or(t, |o| o.max(t)));
+        }
+    }
+    let mut t = None;
+    newest(&git_dir.join("FETCH_HEAD"), &mut t);
+    newest(&common_dir.join("FETCH_HEAD"), &mut t);
+    newest(&common_dir.join("refs").join("remotes"), &mut t);
+    t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64)
 }

@@ -3,7 +3,6 @@
   import { onMount } from "svelte";
   import {
     api,
-    entryOf,
     errorText,
     type Account,
     type BranchInfo,
@@ -11,17 +10,21 @@
     type GraphRow,
     type RepoInfo,
     type StatusEntry,
+    type TrackerKind,
   } from "./lib/api";
   import ChangesView from "./lib/ChangesView.svelte";
   import { cloneApi, onOpenProject, onProjectCloned } from "./lib/cloneApi";
   import HistoryView from "./lib/HistoryView.svelte";
+  import HomeView from "./lib/HomeView.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import ProjectSettingsView from "./lib/ProjectSettingsView.svelte";
   import Icon from "./lib/Icon.svelte";
-  import ProviderIcon from "./lib/ProviderIcon.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
+  import StatusBar, { type Activity } from "./lib/StatusBar.svelte";
   import Tabs from "./lib/Tabs.svelte";
+  import TrackerView from "./lib/TrackerView.svelte";
+  import ReleasesView from "./lib/ReleasesView.svelte";
   import WindowControls from "./lib/WindowControls.svelte";
   import { dragRegion, isMac } from "./lib/window";
   import { onSettingsChanged, settingsApi, type SettingsSection } from "./lib/settingsApi";
@@ -33,14 +36,18 @@
   let status = $state<StatusEntry[]>([]);
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
-  let tab = $state<"changes" | "history" | "settings">("changes");
+  let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "releases" | "settings">("home");
+  /** Item to show when the Pull requests / Issues tab opens (-1: new item form). */
+  let trackerOpen = $state<number | null>(null);
+  /** Release to show when the Releases tab opens (NEW_RELEASE: new release form). */
+  let releaseOpen = $state<string | null>(null);
   let showNewProject = $state(false);
   let projectAccount = $state<Account | null>(null);
   let displayName = $state<string | null>(null);
   let projectIcon = $state<string | null>(null);
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
-  let notice = $state<string | null>(null);
+  let activity = $state<Activity | null>(null);
   /**
    * One spelling per folder: the backend reports a path as `D:\x` (new project)
    * or `D:/x/` (libgit2 workdir), so normalise separators and trailing slashes.
@@ -144,7 +151,7 @@
     try {
       info = init ? await api.initRepo(path) : await api.openRepo(path);
       remember(info.path);
-      tab = "changes";
+      tab = "home";
       await Promise.all([refresh(), loadProjectMeta()]);
     } catch (e) {
       showError(errorText(e));
@@ -159,20 +166,27 @@
   async function network(label: string, op: () => Promise<string>) {
     busy = label;
     error = null;
+    const run: Activity = { label, state: "running", started: Date.now() };
+    activity = run;
+    let done: Activity;
     try {
-      await op();
-      notice = `${label} finished`;
-      setTimeout(() => (notice = null), 2500);
+      const out = await op();
+      done = { ...run, state: "done", ended: Date.now(), detail: out };
     } catch (e) {
-      showError(errorText(e));
-    } finally {
-      busy = null;
-      await refresh();
+      const msg = errorText(e);
+      done = { ...run, state: "failed", ended: Date.now(), detail: msg };
+      showError(msg);
     }
+    activity = done;
+    // The result stays a little longer when something went wrong.
+    setTimeout(() => activity === done && (activity = null), done.state === "failed" ? 15_000 : 6_000);
+    busy = null;
+    await refresh();
   }
 
   function closeRepo() {
     info = null;
+    activity = null;
     status = [];
     branches = [];
     rows = [];
@@ -184,6 +198,16 @@
   /** Settings (incl. git accounts) live in their own window. */
   function openSettings(section?: SettingsSection) {
     settingsApi.openSettings(section).catch((e) => showError(errorText(e)));
+  }
+
+  function openTracker(kind: TrackerKind, number: number | null) {
+    trackerOpen = number;
+    tab = kind === "pull" ? "pulls" : "issues";
+  }
+
+  function openRelease(id: string | null) {
+    releaseOpen = id;
+    tab = "releases";
   }
 
   async function projectCreated(path: string) {
@@ -211,28 +235,24 @@
 {:else}
   <div class="shell">
     <header use:dragRegion class:mac={isMac}>
-      <button class="home" onclick={closeRepo} title="Home – all projects" aria-label="Home">
-        <Icon name="home" size={17} />
+      <button class="back" onclick={closeRepo} title="Back to all projects" aria-label="Back to all projects">
+        <Icon name="back" size={17} />
       </button>
       <span class="divider"></span>
       <Tabs
         tabs={[
+          { id: "home", label: "Home", icon: "home" },
           { id: "history", label: "History", icon: "history" },
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
+          { id: "pulls", label: "Pull requests", icon: "pr" },
+          { id: "issues", label: "Issues", icon: "issue" },
+          { id: "releases", label: "Releases", icon: "release" },
           { id: "settings", label: "Project settings", icon: "sliders" },
         ]}
         active={tab}
-        onSelect={(t) => (tab = t)}
+        onSelect={(t) => ((tab = t), (trackerOpen = null), (releaseOpen = null))}
       />
       <span class="spacer"></span>
-      <button class="ghost chip" title="Git account for this project" onclick={() => (tab = "settings")}>
-        <ProviderIcon name={projectAccount ? entryOf(projectAccount).icons[0] : "git"} size={14} />
-        {projectAccount ? projectAccount.label : "System git account"}
-      </button>
-      <span class="branch" title={current?.upstream ? `Tracks ${current.upstream}` : "No upstream branch"}>
-        <Icon name="branch" size={14} />
-        <span class="mono">{info.headBranch ?? "detached"}</span>
-      </span>
       <div class="sync btn-group" role="group" aria-label="Sync with remote">
         <button
           title="Fetch – download what changed on the remote, without touching your files"
@@ -278,10 +298,18 @@
         onManagePrograms={() => openSettings("programs")}
       />
       <main>
-        {#if tab === "changes"}
+        {#if tab === "home"}
+          <HomeView {info} onManageAccounts={() => openSettings("accounts")} onOpenTracker={openTracker} onOpenRelease={openRelease} />
+        {:else if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
           <HistoryView {rows} onError={showError} />
+        {:else if tab === "pulls"}
+          <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
+        {:else if tab === "releases"}
+          <ReleasesView {info} {branches} open={releaseOpen} onManageAccounts={() => openSettings("accounts")} />
+        {:else if tab === "issues"}
+          <TrackerView kind="issue" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else}
           <ProjectSettingsView
             {info}
@@ -292,13 +320,13 @@
       </main>
     </div>
 
+    <StatusBar {info} {current} account={projectAccount} {activity} onAccount={() => (tab = "settings")} />
+
     {#if error}
       <div class="toast error" role="alert">
         <pre>{error}</pre>
         <button class="ghost" onclick={() => (error = null)}>×</button>
       </div>
-    {:else if notice}
-      <div class="toast">{notice}</div>
     {/if}
   </div>
 {/if}
@@ -324,7 +352,7 @@
     padding-left: 80px;
     padding-right: 10px;
   }
-  .home {
+  .back {
     width: 32px;
     height: 32px;
     display: grid;
@@ -337,7 +365,7 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     transition: background 0.12s, color 0.12s;
   }
-  .home:hover:not(:disabled) {
+  .back:hover:not(:disabled) {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-fg);
@@ -351,30 +379,6 @@
   .spacer {
     flex: 1;
     align-self: stretch;
-  }
-  .branch {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--text-dim);
-    max-width: 220px;
-  }
-  .branch .mono {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text);
-  }
-  .chip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 2px 10px;
-    color: var(--text-dim);
   }
   .sync {
     margin-left: 4px;
@@ -391,8 +395,8 @@
     color: var(--text);
   }
   .badge.strong {
-    background: var(--accent);
-    color: var(--accent-fg);
+    background: var(--unpushed);
+    color: #fff;
   }
   .spin {
     animation: spin 0.9s linear infinite;
@@ -452,7 +456,7 @@
   .toast {
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: 40px;
     max-width: 560px;
     padding: 10px 12px;
     border-radius: 8px;

@@ -21,6 +21,8 @@ export interface RepoInfo {
   isUnborn: boolean;
   state: string | null;
   remotes: string[];
+  /** Seconds since the epoch of the last fetch, pull or push, if known. */
+  lastSynced: number | null;
 }
 
 export interface StatusEntry {
@@ -51,6 +53,8 @@ export interface CommitInfo {
   committer: Signature;
   parents: string[];
   refs: RefLabel[];
+  /** False for local commits no remote-tracking branch contains yet. */
+  pushed: boolean;
 }
 
 export type SegmentKind = "pass" | "in" | "out";
@@ -103,6 +107,22 @@ export interface ChangedFile {
   path: string;
   oldPath: string | null;
   kind: ChangeKind;
+}
+
+export interface TreeEntry {
+  name: string;
+  path: string;
+  kind: "dir" | "file" | "symlink" | "submodule";
+  size: number | null;
+}
+
+export interface FileContent {
+  path: string;
+  size: number;
+  isBinary: boolean;
+  isLfsPointer: boolean;
+  truncated: boolean;
+  text: string | null;
 }
 
 export interface CommitDetails {
@@ -241,6 +261,12 @@ export const api = {
   commitDetails: (id: string) => invoke<CommitDetails>("commit_details", { id }),
   commitFileDiff: (id: string, path: string) =>
     invoke<FileDiff | null>("commit_file_diff", { id, path }),
+  commitTreeDir: (id: string, dir: string) => invoke<TreeEntry[]>("commit_tree_dir", { id, dir }),
+  commitFileContent: (id: string, path: string) =>
+    invoke<FileContent>("commit_file_content", { id, path }),
+  /** Raw bytes of a file in a commit (LFS objects resolved locally), for previews. */
+  commitFileBytes: (id: string, path: string) =>
+    invoke<ArrayBuffer>("commit_file_bytes", { id, path }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),
@@ -278,6 +304,32 @@ export const api = {
   projectSettings: () => invoke<ProjectSettingsView>("project_settings"),
   saveProjectSettings: (settings: ProjectSettings) =>
     invoke<void>("save_project_settings", { settings }),
+  projectReadme: () => invoke<Readme | null>("project_readme"),
+  repoStats: () => invoke<RepoStats>("repo_stats"),
+  repoAccess: () => invoke<AccessView>("repo_access"),
+  invitePeople: (people: string[], role: Role) => invoke<InviteResult[]>("invite_people", { people, role }),
+  trackerContext: () => invoke<TrackerContext>("tracker_context"),
+  trackerList: (kind: TrackerKind, filter: StateFilter, search?: string) =>
+    invoke<TrackerItem[]>("tracker_list", { kind, filter, search: search || null }),
+  trackerDetail: (kind: TrackerKind, number: number) => invoke<TrackerDetail>("tracker_detail", { kind, number }),
+  trackerComment: (kind: TrackerKind, number: number, body: string) =>
+    invoke<TrackerComment>("tracker_comment", { kind, number, body }),
+  trackerUpdate: (kind: TrackerKind, number: number, patch: TrackerPatch) =>
+    invoke<TrackerItem>("tracker_update", { kind, number, patch }),
+  trackerCreate: (kind: TrackerKind, item: NewTrackerItem) => invoke<TrackerItem>("tracker_create", { kind, item }),
+  trackerMerge: (number: number, method: MergeMethod, deleteBranch: boolean) =>
+    invoke<void>("tracker_merge", { number, method, deleteBranch }),
+  trackerLabels: () => invoke<TrackerLabel[]>("tracker_labels"),
+  trackerSetLabels: (kind: TrackerKind, number: number, labels: string[]) =>
+    invoke<void>("tracker_set_labels", { kind, number, labels }),
+  trackerCheckout: (branch: string) => invoke<void>("tracker_checkout", { branch }),
+  releaseList: () => invoke<Release[]>("release_list"),
+  releaseCreate: (release: ReleaseInput) => invoke<Release>("release_create", { release }),
+  releaseUpdate: (id: string, release: ReleaseInput) => invoke<Release>("release_update", { id, release }),
+  releaseDelete: (id: string) => invoke<void>("release_delete", { id }),
+  releaseGenerateNotes: (tag: string, target: string | null, previous: string | null) =>
+    invoke<{ name: string; body: string }>("release_generate_notes", { tag, target, previous }),
+  localTags: () => invoke<string[]>("local_tags"),
   projectOverview: (path: string) => invoke<ProjectOverview>("project_overview", { path }),
   setupProject: (path: string) => invoke<ProjectOverview>("setup_project", { path }),
   projectMeta: () => invoke<ProjectMetaView>("project_meta"),
@@ -285,6 +337,178 @@ export const api = {
   projectEngineStatus: () => invoke<EngineStatus>("project_engine_status"),
   launchProject: (installationId: string | null) => invoke<void>("launch_project", { installationId }),
 };
+
+// ---- project home ----
+
+export interface Readme {
+  name: string;
+  content: string;
+  markdown: boolean;
+  truncated: boolean;
+}
+
+export interface RepoStats {
+  commits: number;
+  contributors: number;
+  topContributors: { name: string; email: string; commits: number }[];
+  firstCommit: number | null;
+  lastCommit: number | null;
+  localBranches: number;
+  remoteBranches: number;
+  tags: number;
+  files: number;
+  sizeBytes: number;
+}
+
+export type Role = "read" | "write" | "maintain" | "admin";
+
+export interface Collaborator {
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+  webUrl: string | null;
+  role: string | null;
+  pending: boolean;
+}
+
+export interface AccessView {
+  status: "ok" | "noRemote" | "noAccount" | "unsupported" | "error";
+  account: Account | null;
+  repo: string | null;
+  host: string | null;
+  webUrl: string | null;
+  canInvite: boolean;
+  people: Collaborator[];
+  error: string | null;
+}
+
+export interface InviteResult {
+  who: string;
+  ok: boolean;
+  message: string;
+}
+
+// ---- issues and pull requests ----
+
+export type TrackerKind = "issue" | "pull";
+export type StateFilter = "open" | "closed" | "all";
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export interface TrackerContext {
+  status: "ok" | "noRemote" | "noAccount" | "unsupported" | "error";
+  account: Account | null;
+  repo: string | null;
+  host: string | null;
+  webUrl: string | null;
+  defaultBranch: string | null;
+  mergeMethods: MergeMethod[];
+  /** Releases: drafts and pre-releases exist on this host (not GitLab). */
+  releaseDrafts: boolean;
+  /** Releases: the host can write notes from merged pull requests (GitHub). */
+  generateNotes: boolean;
+  error: string | null;
+}
+
+export interface TrackerUser {
+  login: string;
+  avatarUrl: string | null;
+  webUrl: string | null;
+}
+
+export interface TrackerLabel {
+  name: string;
+  color: string | null;
+}
+
+export interface TrackerItem {
+  kind: TrackerKind;
+  number: number;
+  title: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  author: TrackerUser | null;
+  /** ISO 8601 */
+  createdAt: string;
+  updatedAt: string;
+  comments: number | null;
+  labels: TrackerLabel[];
+  assignees: TrackerUser[];
+  webUrl: string | null;
+  head: string | null;
+  base: string | null;
+  fromFork: boolean;
+}
+
+export interface TrackerComment {
+  id: string;
+  author: TrackerUser | null;
+  body: string;
+  createdAt: string;
+  webUrl: string | null;
+}
+
+export interface TrackerDetail {
+  item: TrackerItem;
+  body: string;
+  comments: TrackerComment[];
+  mergeable: boolean | null;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  commits: number | null;
+}
+
+export interface TrackerPatch {
+  title?: string;
+  body?: string;
+  state?: "open" | "closed";
+}
+
+export interface NewTrackerItem {
+  title: string;
+  body: string;
+  head?: string | null;
+  base?: string | null;
+  draft?: boolean;
+}
+
+/** Release "id" that opens the new-release form (git forbids ":" in tag names). */
+export const NEW_RELEASE = ":new";
+
+export interface ReleaseAsset {
+  name: string;
+  size: number | null;
+  downloads: number | null;
+  url: string;
+  /** Generated source archive rather than an uploaded file. */
+  source: boolean;
+}
+
+export interface Release {
+  /** GitHub/Gitea: numeric id; GitLab: the tag. */
+  id: string;
+  tag: string;
+  name: string;
+  body: string;
+  draft: boolean;
+  prerelease: boolean;
+  latest: boolean;
+  createdAt: string;
+  publishedAt: string | null;
+  author: TrackerUser | null;
+  webUrl: string | null;
+  target: string | null;
+  assets: ReleaseAsset[];
+}
+
+export interface ReleaseInput {
+  tag: string;
+  target: string | null;
+  name: string;
+  body: string;
+  draft: boolean;
+  prerelease: boolean;
+}
 
 export interface EngineStatus {
   engine: EngineInfo | null;

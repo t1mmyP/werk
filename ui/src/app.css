@@ -15,6 +15,8 @@
   --deleted: #e5605a;
   --modified: #e3b341;
   --renamed: #b386f0;
+  /* Local commits that are not on the remote yet. */
+  --unpushed: #4d94ff;
   --added-bg: rgba(79, 191, 106, 0.13);
   --deleted-bg: rgba(229, 96, 90, 0.13);
   --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
@@ -188,3 +190,182 @@ select:focus {
   background: #26262b;
   border-radius: 5px;
 }
+
+/* Syntax highlighting (highlight.js classes) for the file and diff viewers. */
+.hljs-comment,
+.hljs-quote {
+  color: #6a6a74;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-meta .hljs-keyword {
+  color: #c792ea;
+}
+.hljs-built_in,
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  color: #82aaff;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #7fd1e8;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-addition {
+  color: #a5d68a;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: #f2a46b;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-property,
+.hljs-params {
+  color: #e8c37a;
+}
+.hljs-name,
+.hljs-tag,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: #f07f8a;
+}
+.hljs-meta,
+.hljs-deletion {
+  color: #9ba3b4;
+}
+.hljs-subst,
+.hljs-operator,
+.hljs-punctuation {
+  color: inherit;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+.hljs-link {
+  text-decoration: underline;
+}
+
+/* Rendered markdown (README, issue and pull request text). */
+.markdown {
+  line-height: 1.65;
+  font-size: 14px;
+  overflow-wrap: break-word;
+  user-select: text;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown h1,
+.markdown h2 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.markdown h1 {
+  font-size: 24px;
+  margin: 18px 0 12px;
+}
+.markdown h2 {
+  font-size: 19px;
+  margin: 26px 0 12px;
+}
+.markdown h3 {
+  font-size: 16px;
+  margin: 22px 0 8px;
+}
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  font-size: 14px;
+  margin: 18px 0 6px;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown blockquote,
+.markdown table,
+.markdown pre {
+  margin: 0 0 14px;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 24px;
+}
+.markdown li + li {
+  margin-top: 3px;
+}
+.markdown a {
+  color: #8ab4ff;
+  text-decoration: none;
+  cursor: pointer;
+}
+.markdown a:hover {
+  text-decoration: underline;
+}
+.markdown code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  padding: 1px 5px;
+  border-radius: 0;
+  background: var(--bg-3);
+}
+.markdown pre {
+  padding: 12px 14px;
+  border-radius: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: auto;
+}
+.markdown pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.markdown blockquote {
+  padding: 2px 14px;
+  border-left: 3px solid var(--border-hover);
+  color: var(--text-dim);
+}
+.markdown img {
+  max-width: 100%;
+}
+.markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 20px 0;
+}
+.markdown table {
+  border-collapse: collapse;
+  display: block;
+  overflow: auto;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+}
+.markdown th {
+  background: var(--bg-3);
+}
+.markdown input[type="checkbox"] {
+  margin: 0 6px 0 0;
+  vertical-align: middle;
+}
+
