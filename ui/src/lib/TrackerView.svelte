@@ -58,6 +58,19 @@
   /** Error of the last action (comment, edit, merge, ...). */
   let actionError = $state<string | null>(null);
   let working = $state<string | null>(null);
+  let linkCopied = $state(false);
+  let linkCopiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      linkCopied = true;
+      clearTimeout(linkCopiedTimer);
+      linkCopiedTimer = setTimeout(() => (linkCopied = false), 1500);
+    } catch (e) {
+      actionError = `Could not copy the link: ${e}`;
+    }
+  }
 
   // editing
   let editingTitle = $state(false);
@@ -539,6 +552,7 @@
                 <span class="num dim">#{it.number}</span>
                 <button class="ghost tiny edit" title="Edit title" aria-label="Edit title" onclick={startEditTitle}><Icon name="edit" size={13} /></button>
                 {#if it.webUrl}
+                  <button class="ghost tiny" title={linkCopied ? "Link copied" : "Copy link"} aria-label="Copy link" onclick={() => copyLink(it.webUrl!)}><Icon name={linkCopied ? "check" : "link"} size={13} /></button>
                   <button class="ghost tiny" title="Open on the website" aria-label="Open on the website" onclick={() => openUrl(it.webUrl!)}><Icon name="external" size={13} /></button>
                 {/if}
                 {#if detailLoading}<span class="spin dim"><Icon name="fetch" size={13} /></span>{/if}
