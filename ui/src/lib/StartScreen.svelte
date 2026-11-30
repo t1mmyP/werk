@@ -374,7 +374,7 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    padding-top: 5px;
+    padding-top: 14px;
     padding-bottom: 5px;
     font-size: 10px;
     text-transform: uppercase;

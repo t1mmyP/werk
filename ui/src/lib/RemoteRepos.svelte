@@ -163,7 +163,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 0 24px 8px;
+    padding: 14px 24px 10px;
     flex-wrap: wrap;
   }
   .acct {
