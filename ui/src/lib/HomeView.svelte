@@ -378,7 +378,8 @@
 <style>
   .home {
     height: 100%;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 18px 22px 32px;
   }
   .columns {
@@ -418,6 +419,9 @@
   }
   .readme {
     flex: 1;
+    /* Without this the flex item grows to its widest line (code blocks, long links)
+       and pushes the page sideways. */
+    min-width: 0;
   }
   .side {
     width: 330px;
@@ -447,6 +451,7 @@
     margin: 0;
     padding: 16px 20px;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     font-family: var(--mono);
     font-size: 12px;
     line-height: 1.6;
@@ -455,6 +460,16 @@
   /* Shared markdown styles live in app.css. */
   .markdown {
     padding: 0 8px 24px 0;
+    overflow-wrap: anywhere;
+  }
+  /* Wrap code blocks instead of scrolling sideways. */
+  .markdown :global(pre),
+  .markdown :global(pre code) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .markdown :global(table) {
+    max-width: 100%;
   }
 
   /* ---- stats ---- */
