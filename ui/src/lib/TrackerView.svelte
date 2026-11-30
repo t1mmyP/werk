@@ -20,6 +20,7 @@
   import Icon, { type IconName } from "./Icon.svelte";
   import { externalLinks, renderMarkdown } from "./markdown";
   import ProviderIcon from "./ProviderIcon.svelte";
+  import { createTracker, listTracker, noteTrackerChange, reconcile, tracker } from "./trackerStore.svelte";
 
   let {
     kind,
@@ -47,7 +48,14 @@
   let ctxLoading = $state(true);
   let filter = $state<StateFilter>("open");
   let search = $state("");
+  /** The host's list; `shown` adds local writes the host does not list yet. */
   let items = $state<TrackerItem[]>([]);
+  /** Filter and search the current list was loaded with. */
+  let loadedFilter = $state<StateFilter>("open");
+  let loadedSearch = $state("");
+  const shown = $derived(reconcile(info.path, kind, items, loadedFilter, loadedSearch));
+  /** Items of this list still being created on the host. */
+  const pending = $derived(tracker.pending.filter((p) => p.path === info.path && p.kind === kind));
   let listLoading = $state(false);
   let listError = $state<string | null>(null);
 
@@ -137,8 +145,14 @@
     listLoading = true;
     listError = null;
     try {
-      const result = await api.trackerList(kind, filter, search.trim());
-      if (token === listToken) items = result;
+      const f = filter;
+      const s = search.trim();
+      const result = await listTracker(info.path, kind, f, s);
+      if (token === listToken) {
+        items = result;
+        loadedFilter = f;
+        loadedSearch = s;
+      }
     } catch (e) {
       if (token === listToken) listError = errorText(e);
     } finally {
@@ -197,9 +211,12 @@
   async function act(label: string, op: () => Promise<unknown>, reloadList = true) {
     working = label;
     actionError = null;
+    const before = detail?.item;
     try {
       await op();
       if (selected !== null) await select(selected);
+      // Lists and the tab count follow right away, even while the host's list lags.
+      if (before && detail?.item.number === before.number) noteTrackerChange(info.path, before, detail.item);
       if (reloadList) loadList();
       return true;
     } catch (e) {
@@ -323,26 +340,46 @@
     }
   }
 
+  /**
+   * Shows the new item in the list at once (pending until the host answers),
+   * then opens it; on failure the form comes back with what was typed.
+   */
   async function create() {
     if (!newTitle.trim()) return;
-    working = "create";
+    const path = info.path;
+    const draft = {
+      title: newTitle.trim(),
+      body: newBody,
+      head: isPull ? newHead.trim() : null,
+      base: isPull ? newBase.trim() : null,
+      draft: isPull && newDraft,
+    };
     actionError = null;
+    creating = false;
+    if (filter === "closed") {
+      filter = "open";
+      loadList();
+    }
     try {
-      const it = await api.trackerCreate(kind, {
-        title: newTitle.trim(),
-        body: newBody,
-        head: isPull ? newHead.trim() : null,
-        base: isPull ? newBase.trim() : null,
-        draft: isPull && newDraft,
-      });
-      creating = false;
-      if (filter === "closed") filter = "open";
-      await loadList();
-      await select(it.number);
+      const it = await createTracker(path, kind, draft);
+      if (path !== info.path) return;
+      // Open it unless the user moved on to something else meanwhile.
+      if (!creating && selected === null) await select(it.number);
+      loadList();
     } catch (e) {
-      actionError = errorText(e);
-    } finally {
-      working = null;
+      if (path !== info.path) return;
+      // Don't clobber another new item the user started typing meanwhile.
+      if (!creating || !newTitle.trim()) {
+        creating = true;
+        selected = null;
+        detail = null;
+        newTitle = draft.title;
+        newBody = draft.body;
+        newHead = draft.head ?? "";
+        newBase = draft.base ?? "";
+        newDraft = draft.draft;
+      }
+      actionError = `Could not create the ${noun}: ${errorText(e)}`;
     }
   }
 
@@ -452,7 +489,18 @@
       </label>
 
       <ul class="items">
-        {#each items as it (it.number)}
+        {#each pending as p (p.id)}
+          <li class="pending" aria-busy="true">
+            <div class="row" aria-disabled="true" title="Creating on the host…">
+              <span class="state-ico open"><Icon name={isPull ? "pr" : "issue"} size={16} /></span>
+              <span class="row-main">
+                <span class="row-title">{p.title}</span>
+                <span class="row-meta dim">Creating…</span>
+              </span>
+            </div>
+          </li>
+        {/each}
+        {#each shown as it (it.number)}
           <li>
             <button class="row" class:active={selected === it.number} onclick={() => select(it.number)}>
               <span class="state-ico {stateClass(it)}"><Icon name={stateIcon(it)} size={16} /></span>
@@ -476,9 +524,11 @@
             </button>
           </li>
         {:else}
-          <li class="none dim">
-            {#if listLoading}Loading…{:else if listError}<span class="err">{listError}</span>{:else}No {filter === "all" ? "" : filter + " "}{noun}s.{/if}
-          </li>
+          {#if !pending.length}
+            <li class="none dim">
+              {#if listLoading}Loading…{:else if listError}<span class="err">{listError}</span>{:else}No {filter === "all" ? "" : filter + " "}{noun}s.{/if}
+            </li>
+          {/if}
         {/each}
       </ul>
 
@@ -529,8 +579,8 @@
             {/if}
             <span class="spacer"></span>
             <button type="button" class="ghost" onclick={() => (creating = false)}>Cancel</button>
-            <button type="submit" class="primary" disabled={!!working || !newTitle.trim() || (isPull && (!newHead.trim() || !newBase.trim()))}>
-              {working === "create" ? "Creating…" : `Create ${noun}`}
+            <button type="submit" class="primary" disabled={!newTitle.trim() || (isPull && (!newHead.trim() || !newBase.trim()))}>
+              Create {noun}
             </button>
           </div>
           {#if actionError}<p class="err">{actionError}</p>{/if}
@@ -762,6 +812,10 @@
         </div>
       {:else if detailLoading}
         <div class="center dim">Loading…</div>
+      {:else if pending.length && selected === null}
+        <div class="center dim">
+          <span class="creating-note"><span class="spin"><Icon name="fetch" size={14} /></span> Creating {noun}…</span>
+        </div>
       {:else if detailError}
         <div class="center"><p class="err">{detailError}</p></div>
       {:else}
@@ -941,6 +995,58 @@
   }
   .row.active {
     background: var(--selection);
+  }
+
+  /* An item on its way to the host: slides in, then shimmers until it exists. */
+  .pending {
+    position: relative;
+    overflow: hidden;
+    animation: arrive 0.25s ease-out;
+  }
+  .pending .row {
+    cursor: default;
+    opacity: 0.7;
+  }
+  .pending .row:hover {
+    background: transparent;
+  }
+  .pending::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.07), transparent);
+    transform: translateX(-100%);
+    animation: sweep 1.4s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes sweep {
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+  }
+  .creating-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pending {
+      animation: none;
+    }
+    .pending::after {
+      animation: none;
+      transform: none;
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .creating-note .spin {
+      animation: none;
+    }
   }
   .row-main {
     flex: 1;

@@ -24,6 +24,7 @@
   import StatusBar, { type Activity } from "./lib/StatusBar.svelte";
   import Tabs from "./lib/Tabs.svelte";
   import TrackerView from "./lib/TrackerView.svelte";
+  import { listTracker, resetTrackerCounts, setOpenCount, tracker, TRACKER_PAGE } from "./lib/trackerStore.svelte";
   import ReleasesView from "./lib/ReleasesView.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
   import { dragRegion } from "./lib/window";
@@ -48,12 +49,10 @@
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let activity = $state<Activity | null>(null);
-  /** Open pull requests / issues and published releases, shown on the tabs (null: unknown). */
-  let counts = $state<{ pulls: number | null; issues: number | null; releases: number | null }>({
-    pulls: null,
-    issues: null,
-    releases: null,
-  });
+  /** Published releases, shown on the tab (null: unknown). */
+  let releaseCount = $state<number | null>(null);
+  /** Open pull requests / issues come from the tracker store, which the tabs' lists update too. */
+  const openCount = (kind: TrackerKind) => (info && tracker.path === info.path ? tracker.open[kind] : null);
   let countsAt = 0;
   /**
    * One spelling per folder: the backend reports a path as `D:\x` (new project)
@@ -145,17 +144,23 @@
   async function loadCounts() {
     countsAt = Date.now();
     const path = info?.path;
+    if (!path) return;
     const ctx = await api.trackerContext().catch(() => null);
     if (ctx?.status !== "ok") {
-      counts = { pulls: null, issues: null, releases: null };
+      if (info?.path === path) {
+        resetTrackerCounts(path);
+        releaseCount = null;
+      }
       return;
     }
-    const [pulls, issues, releases] = await Promise.all([
-      api.trackerList("pull", "open").then((l) => l.length, () => null),
-      api.trackerList("issue", "open").then((l) => l.length, () => null),
+    // An unfiltered open list sets the store's count itself.
+    const one = (kind: TrackerKind) => listTracker(path, kind, "open").catch(() => setOpenCount(path, kind, null));
+    const [, , releases] = await Promise.all([
+      one("pull"),
+      one("issue"),
       api.releaseList().then((l) => l.filter((r) => !r.draft).length, () => null),
     ]);
-    if (info?.path === path) counts = { pulls, issues, releases };
+    if (info?.path === path) releaseCount = releases;
   }
 
   /** The host returns one page (50 items), so a full page means "at least". */
@@ -186,7 +191,8 @@
       info = init ? await api.initRepo(path) : await api.openRepo(path);
       remember(info.path);
       tab = "home";
-      counts = { pulls: null, issues: null, releases: null };
+      resetTrackerCounts(info.path);
+      releaseCount = null;
       loadCounts();
       await Promise.all([refresh(), loadProjectMeta()]);
     } catch (e) {
@@ -229,7 +235,8 @@
     projectAccount = null;
     displayName = null;
     projectIcon = null;
-    counts = { pulls: null, issues: null, releases: null };
+    resetTrackerCounts(null);
+    releaseCount = null;
   }
 
   /** Settings (incl. git accounts) live in their own window. */
@@ -282,9 +289,9 @@
           { id: "home", label: "Home", icon: "home" },
           { id: "history", label: "History", icon: "history" },
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
-          { id: "pulls", label: "Pull requests", icon: "pr", count: countLabel(counts.pulls, 50) },
-          { id: "issues", label: "Issues", icon: "issue", count: countLabel(counts.issues, 50) },
-          { id: "releases", label: "Releases", icon: "release", count: countLabel(counts.releases, 30) },
+          { id: "pulls", label: "Pull requests", icon: "pr", count: countLabel(openCount("pull"), TRACKER_PAGE) },
+          { id: "issues", label: "Issues", icon: "issue", count: countLabel(openCount("issue"), TRACKER_PAGE) },
+          { id: "releases", label: "Releases", icon: "release", count: countLabel(releaseCount, 30) },
           { id: "settings", label: "Project settings", icon: "sliders" },
         ]}
         active={tab}
