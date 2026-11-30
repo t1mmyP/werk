@@ -37,7 +37,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERDNzRCNUQ2NzczNDczOTgKUldTWWN6UjMxclYwM0dNZUJqQllQbDRQTlBsSUJ1cFYvaW9ETTJnd1Iwdnc2UGN0Q1FISXRzQm0K",
       "windows": {
         "installMode": "passive"
       }
