@@ -273,6 +273,22 @@ async fn delete_branch(state: State<'_, AppState>, name: String, force: bool) ->
 }
 
 #[tauri::command]
+async fn create_tag(
+    state: State<'_, AppState>,
+    name: String,
+    target: String,
+    message: Option<String>,
+    push: bool,
+) -> CmdResult<()> {
+    with_repo(state, move |r| r.create_tag(&name, &target, message.as_deref(), push)).await
+}
+
+#[tauri::command]
+async fn delete_tag(state: State<'_, AppState>, name: String, remote: bool) -> CmdResult<()> {
+    with_repo(state, move |r| r.delete_tag(&name, remote)).await
+}
+
+#[tauri::command]
 async fn fetch(state: State<'_, AppState>) -> CmdResult<String> {
     with_repo(state, |r| r.cli().fetch()).await
 }
@@ -565,6 +581,8 @@ pub fn run() {
             commit,
             checkout,
             create_branch,
+            create_tag,
+            delete_tag,
             delete_branch,
             fetch,
             pull,
