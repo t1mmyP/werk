@@ -1,113 +1,119 @@
-# werk.
+<p align="center">
+  <img src="app/icons/128x128@2x.png" width="112" alt="werk. App-Icon">
+</p>
 
-Versionsverwaltung für interaktive Projekte (Unity, Unreal, TouchDesigner, …).
-Basis ist ein plattformübergreifender Git-Client (Windows, macOS, Linux).
+<h1 align="center">werk.</h1>
 
-## Architektur
+<p align="center">
+  <strong>Versionsverwaltung für interaktive Projekte.</strong><br>
+  Für alle, die mit Unity, Unreal, TouchDesigner oder Godot arbeiten und ihre Projekte sicher speichern,
+  teilen und zurückverfolgen wollen, ohne sich mit der Kommandozeile herumzuschlagen.
+</p>
 
-```
-Cargo.toml              Rust-Workspace
-crates/werk-git/      Git-Kern (UI-unabhängig, testbar)
-  repo.rs               Lesen via libgit2 (git2): Status, Log, Branches, Diffs
-  cli.rs                Schreiben/Netzwerk via git-CLI: stage, commit, fetch, pull, push
-  graph.rs              Lane-Layout für den Commit-Graphen
-  diff.rs               Diff → serialisierbare Hunks/Zeilen
-app/                    Tauri-2-Shell: stellt den Kern dem UI als Commands bereit
-ui/                     Svelte-5-Frontend (TypeScript, Vite)
-```
+<p align="center">
+  <a href="https://github.com/t1mmyP/werk/releases/latest"><strong>⬇ Download für macOS & Windows</strong></a>
+</p>
 
-**Hybrid-Backend:** Lesen über libgit2 ist schnell und braucht kein Output-Parsing.
-Alles Schreibende läuft über die echte `git`-Installation, damit Hooks,
-Credential-Manager, `.gitattributes`-Filter und **Git LFS** (Pflicht für Unity/Unreal)
-genauso funktionieren wie auf der Kommandozeile.
+<p align="center">
+  <img src="docs/images/preview.png" alt="werk. zeigt die Projektgeschichte als Graph und eine Bildvorschau einer Datei">
+</p>
 
-## Entwicklung
+---
 
-Voraussetzungen: Rust (stable), Node.js ≥ 20, git (+ optional git-lfs).
-Linux braucht zusätzlich die [Tauri-Systempakete](https://v2.tauri.app/start/prerequisites/).
+## Worum geht's?
 
-```powershell
-npm install
-npm run tauri dev      # App mit Hot-Reload starten
-cargo test             # Tests des Git-Kerns
-npm run check          # Typecheck des Frontends
-npm run tauri build    # Installer/Bundle erzeugen
-```
+Wer an Spielen, Installationen oder Echtzeit-Visuals arbeitet, kennt das Problem: Ordner wie
+`Projekt_final_v3_wirklich_final`, kaputte Szenen nach einem Absturz und die Frage, wer zuletzt
+an welcher Datei war.
 
-## Stand (v0.1)
+**werk.** löst das mit **Git**, dem Standard für Versionsverwaltung, verpackt in eine App, die sich
+anfühlt wie ein Werkzeug für Kreative und nicht wie ein Programmierwerkzeug:
 
-- Repository öffnen / neu anlegen, zuletzt geöffnete Repos
-- Changes: Unstaged/Staged, Stage/Unstage/Discard pro Datei oder alle, Diff-Ansicht
-- Commit (inkl. Amend, Ctrl+Enter)
-- History: Commit-Graph über alle Branches, Ref-Labels, Commit-Details mit Datei-Diffs
-- Branches: lokal/remote, Checkout (Doppelklick), Erstellen, Löschen, Ahead/Behind
-- Fetch / Pull / Push (Upstream wird beim ersten Push automatisch gesetzt)
+- **Jede Änderung wird gespeichert.** Du kannst jederzeit zu einem früheren Stand zurück.
+- **Zusammenarbeit ohne Chaos.** Mehrere Leute arbeiten am selben Projekt, werk. hält alles zusammen.
+- **Große Dateien sind kein Problem.** Texturen, Modelle und Szenen landen automatisch im richtigen Speicher (Git LFS).
+- **Dein Programm wird erkannt.** werk. weiß, welche Dateien bei Unity, Unreal & Co. ins Projekt gehören und welche nicht.
 
-## Git-Accounts & Projekt-Settings
+## Was werk. kann
 
-`crates/werk-accounts` verwaltet beliebig viele Accounts (GitHub, GitLab, Gitea, Bitbucket, eigene Server).
+### Alles zum Projekt auf einen Blick
 
-- **Metadaten** (Host, Username, Commit-Identität, SSH-Key-Pfad) liegen in `accounts.json` im App-Config-Ordner.
-- **Tokens** liegen ausschließlich im Schlüsselbund des Betriebssystems (Windows Credential Manager,
-  macOS Keychain, Linux Secret Service).
-- **Projekt-Settings** (`projects.json`, pro Repo-Pfad): zugewiesener Account, Commit-Identität, Anzeigename.
-  Die Identität wird zusätzlich in die lokale `.git/config` geschrieben, damit auch Commits aus dem Terminal
-  oder aus Engine-Plugins passen.
-- **Wie der Account greift:** Bei jedem git-Aufruf eines Projekts setzt werk. `-c credential.helper=` (leert
-  systemweite Helper wie den Git Credential Manager) und registriert sich selbst als einzigen Helper
-  (`werk credential-helper …`). Der Token wird nur für den Host des Accounts herausgegeben. Bei SSH-Remotes
-  wird `GIT_SSH_COMMAND` auf den Key des Accounts gesetzt. So können zwei Projekte auf demselben Host
-  verschiedene Accounts nutzen.
+Die Startseite eines Projekts zeigt die Beschreibung (README), wer daran arbeitet, offene Aufgaben
+und die letzten Releases. Neue Leute einladen geht direkt von hier.
 
-**GitHub-Login im Browser** nutzt den OAuth Device Flow (kein Client Secret nötig). Dafür braucht werk.
-einmalig eine registrierte GitHub OAuth App mit aktiviertem „Device Flow“. Die Client ID wird entweder in der
-App eingegeben (`settings.json`) oder beim Build fest eingebaut:
+### Änderungen sehen und speichern
 
-```powershell
-$env:WERK_GITHUB_CLIENT_ID="Ov23li..."; npm run tauri build
-```
+Unter **Changes** siehst du, was sich seit dem letzten Speichern geändert hat: als Ordnerbaum,
+bei Texten Zeile für Zeile und bei Bildern als Gegenüberstellung von vorher und nachher.
+Auswählen, kurze Nachricht schreiben, fertig.
 
-End-to-End-Test des Helpers (echter Schlüsselbund + echtes git):
+### Die Geschichte deines Projekts
 
-```powershell
-cargo build -p werk; $env:WERK_EXE="$PWD\target\debug\werk.exe"; cargo test -p werk-accounts -- --ignored
-```
+<img src="docs/images/history.png" alt="Projektgeschichte mit Commit-Graph und den geänderten Dateien eines Stands">
 
-## Settings-Fenster & neue Projekte
+Unter **History** liegt jeder gespeicherte Stand. Klick einen an und du siehst, was damals geändert
+wurde, oder stöberst durch alle Dateien so, wie sie zu diesem Zeitpunkt aussahen, mit Vorschau für
+Bilder, 3D-Modelle und Code. Wichtige Stände
+markierst du mit einem Tag, zum Beispiel für eine Ausstellung oder einen Build.
 
-Die Settings öffnen sich in einem eigenen Fenster (⚙ auf der Startseite oder im Projekt-Header,
-`ui/settings.html` → `ui/src/settings/`). Bereiche:
+### Neue Projekte in Sekunden
 
-- **General:** Projektordner, Default-Branch, Standard-Account, private Repos, GitHub OAuth Client ID
-- **Git accounts:** dieselbe Ansicht wie bisher (`AccountsView`), jetzt eingebettet
-- **Programs:** pro Programm (Unity, Unreal, TouchDesigner, Godot, ohne Engine) die installierten Versionen
-  (automatisch gefunden über Unity Hub, Epic Launcher, Derivative-Ordner, oder manuell hinzugefügt) und das
-  Git-Setup für neue Projekte (`.gitignore`, LFS-Patterns, lockable Dateien)
-- **Templates:** mitgelieferte Basis-Templates je Programm (nur lesbar, „Duplicate“ zum Anpassen) und eigene
-  Templates: Ordner, Dateien mit Platzhaltern (`{{name}}`, `{{slug}}`, `{{program}}`, `{{version}}`, `{{year}}`),
-  zusätzliche Ignores/LFS-Patterns, ein Ordner, der kopiert wird (z. B. ein vorbereitetes Unreal-/TD-Projekt),
-  und optional „Engine erzeugt das Projekt“ (Unity per `-batchmode -createProject`, Godot per `project.godot`)
+<img src="docs/images/programs.png" alt="Einstellungen mit den gefundenen Unity-Versionen und dem Git-Setup für neue Projekte">
 
-`crates/werk-settings` speichert das in `programs.json`, `templates.json` und `defaults.json` im App-Config-Ordner
-und enthält das Scaffolding. Was das Team teilen soll, landet im Repo unter `.werk/`.
+werk. findet deine installierten Unity-Versionen, Unreal Engines und TouchDesigner automatisch.
+Ein neues Projekt bekommt sofort die passenden Einstellungen: welche Dateien ignoriert werden,
+welche als große Dateien gespeichert werden. Auf Wunsch legt werk. das Projekt gleich auf GitHub,
+GitLab, Gitea oder Bitbucket an und lädt dein Team ein. Mit eigenen **Templates** startet jedes
+Projekt mit deiner Ordnerstruktur.
 
-**New project** (Startseite) führt durch: Template + Version → Name/Ort → Account, Repository beim Hoster
-(Owner = eigener Account oder Organisation/Gruppe, privat/öffentlich) und Einladungen → Anlegen. werk. erzeugt
-den Ordner, `git init` auf dem Default-Branch, `git lfs install --local`, Commit-Identität des Accounts, den
-ersten Commit, legt das Repository über die API an (`crates/werk-accounts/src/hosting.rs`: GitHub/Enterprise,
-GitLab, Gitea/Forgejo, Bitbucket), pusht und lädt Leute ein (GitHub/Gitea: Usernames, GitLab: Usernames oder
-E-Mail; Bitbucket hat keine Einladungs-API). Fehler beim Hosten/Einladen sind nur Warnungen: Das lokale Projekt
-steht immer. Benötigte Token-Rechte: GitHub `repo` (+ `read:org` für Organisationen), GitLab `api`.
+### Teamarbeit
+
+- **Pull Requests und Issues** direkt in der App lesen, kommentieren und bearbeiten
+- **Releases** anlegen und verwalten
+- **Mehrere Accounts**, zum Beispiel privat und für die Arbeit, und pro Projekt festlegen, welcher gilt
+- Zugangsdaten liegen sicher im Schlüsselbund deines Systems
+
+### Bleibt aktuell
+
+werk. sucht selbst nach neuen Versionen und sagt dir Bescheid. Das Update installierst du mit einem
+Klick in den Einstellungen.
+
+## Installieren
+
+| System | Download |
+|---|---|
+| **macOS** (Apple Silicon & Intel) | `.dmg` aus dem [neuesten Release](https://github.com/t1mmyP/werk/releases/latest), signiert und von Apple geprüft |
+| **Windows** | `-setup.exe` aus dem [neuesten Release](https://github.com/t1mmyP/werk/releases/latest). Noch nicht signiert: Bei der Warnung von Windows auf „Weitere Informationen“ → „Trotzdem ausführen“ klicken |
+| **Linux** | noch kein fertiger Download, aber [selbst bauen](docs/ENTWICKLUNG.md) funktioniert |
+
+werk. braucht ein installiertes [git](https://git-scm.com/downloads). Für Unity- und Unreal-Projekte
+zusätzlich [Git LFS](https://git-lfs.com).
 
 ## Roadmap
 
-1. **Git-Client vervollständigen:** Hunk-/Zeilen-Staging, Stash, Merge/Rebase mit
-   Konfliktauflösung, Tags, Clone, Remote-Verwaltung, Dateisystem-Watcher statt Fokus-Refresh,
-   virtualisierte Listen für sehr große Repos
-2. **LFS & große Binärdateien:** LFS-Tracking-UI, File-Locking (`git lfs lock`),
-   Vorschau für Bilder/Texturen/Audio
-3. **Pipelines:** deklarative Pipeline-Definitionen (z. B. Build, Export, Validierung)
-   als eigenes Crate `crates/werk-pipeline`, ausgelöst durch Commits/Branches/manuell
-4. **Integrationen** (`crates/integrations/*`): Unity (YAML-Merge, `.meta`-Prüfung,
-   Editor-Plugin), Unreal (`.uasset`-Locking, Build-Automation), TouchDesigner
-   (`.toe` ↔ externalisierte `.tox`/Text-Dateien für sinnvolle Diffs)
+werk. ist noch jung (Version 0.1). Das ist geplant:
+
+### Als Nächstes
+- **Unreal-Assets vergleichen:** sehen, was sich in einem Blueprint oder Material geändert hat, statt nur „Binärdatei“
+- **Nightly-Version** zum Ausprobieren neuer Funktionen, umschaltbar in den Einstellungen
+- **Dateien sperren** (LFS Locking), damit nicht zwei Leute gleichzeitig dieselbe Szene bearbeiten
+- **Zwischenspeichern** (Stash): Änderungen kurz beiseitelegen, ohne sie zu speichern
+
+### Danach
+- **Konflikte lösen:** verständliche Hilfe, wenn zwei Leute dieselbe Datei geändert haben
+- **Nur Teile einer Datei speichern** (Zeilen- und Abschnitts-Auswahl)
+- **Schneller bei riesigen Projekten** durch automatisches Erkennen von Änderungen
+- **Linux-Downloads** und signierte Windows-Installer
+
+### Später
+- **Pipelines:** automatisch bauen, exportieren oder prüfen, wenn sich etwas ändert
+- **Engine-Integrationen:**
+  - Unity: Szenen sauber zusammenführen, fehlende `.meta`-Dateien finden
+  - Unreal: Assets sperren, Builds automatisieren
+  - TouchDesigner: `.toe`-Dateien so zerlegen, dass Änderungen lesbar werden
+
+Ideen oder Wünsche? Gerne als [Issue](https://github.com/t1mmyP/werk/issues).
+
+## Mitmachen
+
+Wie werk. aufgebaut ist und wie du es selbst baust, steht in [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
