@@ -89,7 +89,7 @@ impl AssetDiff {
 /// showing them would bury the real changes.
 const IGNORED: &[&str] = &["LastEditedDocuments", "StateId", "LightingGuid", "ThumbnailInfo"];
 
-fn ignored(name: &str) -> bool {
+pub(crate) fn ignored(name: &str) -> bool {
     let top = name.split(['.', '[']).next().unwrap_or(name);
     IGNORED.contains(&top)
 }

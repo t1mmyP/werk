@@ -470,6 +470,7 @@ fn node_changes(old: &[(String, String)], new: &[(String, String)]) -> Vec<Prope
             k,
             "MaterialExpressionEditorX" | "MaterialExpressionEditorY" | "MaterialExpressionGuid" | "Material" | "SizeX" | "SizeY"
         ) || k == "Function"
+            || crate::diff::ignored(k)
     };
     let om: BTreeMap<&str, &str> = old.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let nm: BTreeMap<&str, &str> = new.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
