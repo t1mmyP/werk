@@ -8,7 +8,7 @@
     active,
     onSelect,
   }: {
-    tabs: { id: T; label: string; icon?: IconName; count?: number }[];
+    tabs: { id: T; label: string; icon?: IconName; count?: number | string }[];
     active: T;
     onSelect: (id: T) => void;
   } = $props();
