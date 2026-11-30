@@ -48,6 +48,13 @@
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let activity = $state<Activity | null>(null);
+  /** Open pull requests / issues and published releases, shown on the tabs (null: unknown). */
+  let counts = $state<{ pulls: number | null; issues: number | null; releases: number | null }>({
+    pulls: null,
+    issues: null,
+    releases: null,
+  });
+  let countsAt = 0;
   /**
    * One spelling per folder: the backend reports a path as `D:\x` (new project)
    * or `D:/x/` (libgit2 workdir), so normalise separators and trailing slashes.
@@ -79,7 +86,12 @@
 
   onMount(() => {
     api.environment().then((e) => (env = e));
-    const onFocus = () => info && refresh();
+    const onFocus = () => {
+      if (!info) return;
+      refresh();
+      // The host is asked at most every 30 s, focus changes are frequent.
+      if (Date.now() - countsAt > 30_000) loadCounts();
+    };
     window.addEventListener("focus", onFocus);
     // F5 re-reads the repository (the WebView would otherwise reload the page).
     const onKey = (e: KeyboardEvent) => {
@@ -129,6 +141,28 @@
     }
   }
 
+  /** Asks the host for the tab counts; tabs stay without a number when it cannot answer. */
+  async function loadCounts() {
+    countsAt = Date.now();
+    const path = info?.path;
+    const ctx = await api.trackerContext().catch(() => null);
+    if (ctx?.status !== "ok") {
+      counts = { pulls: null, issues: null, releases: null };
+      return;
+    }
+    const [pulls, issues, releases] = await Promise.all([
+      api.trackerList("pull", "open").then((l) => l.length, () => null),
+      api.trackerList("issue", "open").then((l) => l.length, () => null),
+      api.releaseList().then((l) => l.filter((r) => !r.draft).length, () => null),
+    ]);
+    if (info?.path === path) counts = { pulls, issues, releases };
+  }
+
+  /** The host returns one page (50 items), so a full page means "at least". */
+  function countLabel(n: number | null, page: number): number | string | undefined {
+    return n === null ? undefined : n >= page ? `${page}+` : n;
+  }
+
   /** Loads the project's account (header chip) and display name (sidebar). */
   async function loadProjectMeta() {
     try {
@@ -152,6 +186,8 @@
       info = init ? await api.initRepo(path) : await api.openRepo(path);
       remember(info.path);
       tab = "home";
+      counts = { pulls: null, issues: null, releases: null };
+      loadCounts();
       await Promise.all([refresh(), loadProjectMeta()]);
     } catch (e) {
       showError(errorText(e));
@@ -193,6 +229,7 @@
     projectAccount = null;
     displayName = null;
     projectIcon = null;
+    counts = { pulls: null, issues: null, releases: null };
   }
 
   /** Settings (incl. git accounts) live in their own window. */
@@ -244,13 +281,13 @@
           { id: "home", label: "Home", icon: "home" },
           { id: "history", label: "History", icon: "history" },
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
-          { id: "pulls", label: "Pull requests", icon: "pr" },
-          { id: "issues", label: "Issues", icon: "issue" },
-          { id: "releases", label: "Releases", icon: "release" },
+          { id: "pulls", label: "Pull requests", icon: "pr", count: countLabel(counts.pulls, 50) },
+          { id: "issues", label: "Issues", icon: "issue", count: countLabel(counts.issues, 50) },
+          { id: "releases", label: "Releases", icon: "release", count: countLabel(counts.releases, 30) },
           { id: "settings", label: "Project settings", icon: "sliders" },
         ]}
         active={tab}
-        onSelect={(t) => ((tab = t), (trackerOpen = null), (releaseOpen = null))}
+        onSelect={(t) => ((tab = t), (trackerOpen = null), (releaseOpen = null), loadCounts())}
       />
       <span class="spacer"></span>
       <div class="sync btn-group" role="group" aria-label="Sync with remote">
