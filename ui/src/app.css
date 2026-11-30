@@ -15,6 +15,8 @@
   --deleted: #e5605a;
   --modified: #e3b341;
   --renamed: #b386f0;
+  /* Local commits that are not on the remote yet. */
+  --unpushed: #4d94ff;
   --added-bg: rgba(79, 191, 106, 0.13);
   --deleted-bg: rgba(229, 96, 90, 0.13);
   --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;

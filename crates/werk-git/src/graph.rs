@@ -104,6 +104,7 @@ mod tests {
             committer: sig,
             parents: parents.iter().map(|s| s.to_string()).collect(),
             refs: vec![],
+            pushed: true,
         }
     }
 

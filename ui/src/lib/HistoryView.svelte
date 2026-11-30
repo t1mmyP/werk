@@ -65,12 +65,14 @@
         id="c-{row.commit.id}"
         class="row"
         class:selected={row.commit.id === selectedId}
+        class:unpushed={!row.commit.pushed}
         role="option"
         aria-selected={row.commit.id === selectedId}
         tabindex="-1"
         onclick={() => selectCommit(row.commit.id)}
         onkeydown={() => {}}
       >
+        <span class="push-dot" title={row.commit.pushed ? undefined : "Not pushed yet"}></span>
         <GraphCell {row} {lanes} />
         <div class="summary">
           {#each row.commit.refs as r}
@@ -90,6 +92,9 @@
   <div class="details">
     {#if details}
       <div class="meta">
+        {#if !details.commit.pushed}
+          <div class="unpushed-note"><span class="push-dot"></span>Not pushed yet – only on this computer</div>
+        {/if}
         <div class="message">{details.commit.message.trim()}</div>
         <div class="dim">
           {details.commit.author.name} &lt;{details.commit.author.email}&gt; ·
@@ -141,6 +146,21 @@
     padding: 0 10px 0 6px;
     cursor: default;
     white-space: nowrap;
+  }
+  .push-dot {
+    width: 8px;
+    height: 8px;
+    flex: none;
+    margin-right: -4px;
+    border-radius: 50%;
+  }
+  .unpushed .push-dot {
+    background: var(--unpushed);
+    box-shadow: 0 0 0 3px rgba(77, 148, 255, 0.18);
+  }
+  .unpushed .text {
+    color: #fff;
+    font-weight: 500;
   }
   .row:hover {
     background: var(--bg-2);
@@ -209,6 +229,17 @@
     gap: 4px;
     max-height: 160px;
     overflow: auto;
+  }
+  .unpushed-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--unpushed);
+  }
+  .unpushed-note .push-dot {
+    margin: 0;
+    background: var(--unpushed);
   }
   .message {
     white-space: pre-wrap;

@@ -171,11 +171,7 @@
 
 <div class="home">
   <div class="columns">
-    <section class="card readme">
-      <div class="card-title">
-        <Icon name="book" size={15} />
-        <span>{readme?.name ?? "README"}</span>
-      </div>
+    <section class="readme">
       {#if readme === undefined}
         <p class="dim pad">Loading…</p>
       {:else if readme === null}
@@ -381,7 +377,7 @@
   }
   .card {
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 0;
     background: var(--bg-2);
     min-width: 0;
   }
@@ -445,7 +441,7 @@
 
   /* ---- markdown ---- */
   .markdown {
-    padding: 8px 28px 24px;
+    padding: 0 8px 24px 0;
     line-height: 1.65;
     font-size: 14px;
     overflow-wrap: break-word;
@@ -501,12 +497,12 @@
     font-family: var(--mono);
     font-size: 12.5px;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: 0;
     background: var(--bg-3);
   }
   .markdown :global(pre) {
     padding: 12px 14px;
-    border-radius: 7px;
+    border-radius: 0;
     background: var(--bg);
     border: 1px solid var(--border);
     overflow: auto;
@@ -614,7 +610,7 @@
   }
   .bar {
     height: 5px;
-    border-radius: 3px;
+    border-radius: 0;
     background: var(--bg-3);
     overflow: hidden;
   }
@@ -622,7 +618,7 @@
     display: block;
     height: 100%;
     background: var(--text-dim);
-    border-radius: 3px;
+    border-radius: 0;
   }
   .count {
     text-align: right;
@@ -661,7 +657,7 @@
     align-items: center;
     gap: 10px;
     padding: 5px 6px;
-    border-radius: 6px;
+    border-radius: 0;
   }
   .people li:hover {
     background: var(--bg-3);
@@ -710,13 +706,14 @@
   .role {
     font-size: 10px;
     padding: 1px 7px;
-    border-radius: 8px;
+    border-radius: 0;
     border: 1px solid var(--border);
     color: var(--text-dim);
     text-transform: capitalize;
     white-space: nowrap;
   }
   .add {
+    border-radius: 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -748,7 +745,7 @@
     color: var(--text);
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 5px;
+    border-radius: 0;
     padding: 4px 6px;
   }
   .results {

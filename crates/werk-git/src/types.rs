@@ -14,6 +14,8 @@ pub struct RepoInfo {
     /// e.g. "merge", "rebase", "cherry-pick" when an operation is in progress.
     pub state: Option<String>,
     pub remotes: Vec<String>,
+    /// Seconds since the epoch of the last fetch, pull or push, if known.
+    pub last_synced: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -60,6 +62,8 @@ pub struct CommitInfo {
     pub parents: Vec<String>,
     /// Branch/tag names pointing at this commit.
     pub refs: Vec<RefLabel>,
+    /// False for local commits that no remote-tracking branch contains yet.
+    pub pushed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -114,7 +114,8 @@ impl Repo {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone());
-        Ok(RepoInfo { path, name, head_branch, head_commit, is_detached, is_unborn, state, remotes })
+        let last_synced = last_synced(repo.path(), repo.commondir());
+        Ok(RepoInfo { path, name, head_branch, head_commit, is_detached, is_unborn, state, remotes, last_synced })
     }
 
     pub fn status(&self) -> Result<Vec<StatusEntry>> {
@@ -221,12 +222,29 @@ impl Repo {
         }
 
         let labels = self.ref_labels()?;
+        let unpushed = self.unpushed()?;
         let mut commits = Vec::new();
         for oid in walk.take(limit) {
             let commit = repo.find_commit(oid?)?;
-            commits.push(self.commit_info(&commit, &labels));
+            let mut info = self.commit_info(&commit, &labels);
+            info.pushed = !unpushed.contains(&commit.id());
+            commits.push(info);
         }
         Ok(graph::layout(commits))
+    }
+
+    /// Commits on local branches (or HEAD) that no remote-tracking branch has.
+    /// Empty when the repository has no remote at all: there is nowhere to push.
+    fn unpushed(&self) -> Result<HashSet<Oid>> {
+        let repo = &self.inner;
+        if repo.remotes()?.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut walk = repo.revwalk()?;
+        let _ = walk.push_head();
+        walk.push_glob("refs/heads/*")?;
+        walk.hide_glob("refs/remotes/*")?;
+        Ok(walk.filter_map(|o| o.ok()).collect())
     }
 
     fn ref_labels(&self) -> Result<HashMap<Oid, Vec<RefLabel>>> {
@@ -273,6 +291,7 @@ impl Repo {
             committer: sig(commit.committer()),
             parents: commit.parent_ids().map(|p| p.to_string()).collect(),
             refs: labels.get(&commit.id()).cloned().unwrap_or_default(),
+            pushed: true,
         }
     }
 
@@ -300,7 +319,9 @@ impl Repo {
         let commit = self.inner.find_commit(Oid::from_str(id)?)?;
         let labels = self.ref_labels()?;
         let files = diff::changed_files(&self.commit_diff(id, None)?);
-        Ok(CommitDetails { commit: self.commit_info(&commit, &labels), files })
+        let mut info = self.commit_info(&commit, &labels);
+        info.pushed = !self.unpushed()?.contains(&commit.id());
+        Ok(CommitDetails { commit: info, files })
     }
 
     pub fn commit_file_diff(&self, id: &str, path: &str) -> Result<Option<FileDiff>> {
@@ -373,4 +394,26 @@ impl Repo {
         };
         Ok(diff::file_diffs(&diff)?.into_iter().next())
     }
+}
+
+/// When the repository last talked to a remote: fetch and pull write `FETCH_HEAD`,
+/// push (and fetch) update the remote-tracking refs.
+fn last_synced(git_dir: &std::path::Path, common_dir: &std::path::Path) -> Option<i64> {
+    fn newest(path: &std::path::Path, out: &mut Option<std::time::SystemTime>) {
+        let Ok(meta) = std::fs::metadata(path) else { return };
+        if meta.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for e in entries.flatten() {
+                    newest(&e.path(), out);
+                }
+            }
+        } else if let Ok(t) = meta.modified() {
+            *out = Some(out.map_or(t, |o| o.max(t)));
+        }
+    }
+    let mut t = None;
+    newest(&git_dir.join("FETCH_HEAD"), &mut t);
+    newest(&common_dir.join("FETCH_HEAD"), &mut t);
+    newest(&common_dir.join("refs").join("remotes"), &mut t);
+    t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64)
 }

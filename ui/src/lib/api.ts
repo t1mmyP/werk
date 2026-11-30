@@ -21,6 +21,8 @@ export interface RepoInfo {
   isUnborn: boolean;
   state: string | null;
   remotes: string[];
+  /** Seconds since the epoch of the last fetch, pull or push, if known. */
+  lastSynced: number | null;
 }
 
 export interface StatusEntry {
@@ -51,6 +53,8 @@ export interface CommitInfo {
   committer: Signature;
   parents: string[];
   refs: RefLabel[];
+  /** False for local commits no remote-tracking branch contains yet. */
+  pushed: boolean;
 }
 
 export type SegmentKind = "pass" | "in" | "out";

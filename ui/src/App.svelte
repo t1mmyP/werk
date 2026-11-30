@@ -3,7 +3,6 @@
   import { onMount } from "svelte";
   import {
     api,
-    entryOf,
     errorText,
     type Account,
     type BranchInfo,
@@ -19,9 +18,9 @@
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import ProjectSettingsView from "./lib/ProjectSettingsView.svelte";
   import Icon from "./lib/Icon.svelte";
-  import ProviderIcon from "./lib/ProviderIcon.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
+  import StatusBar, { type Activity } from "./lib/StatusBar.svelte";
   import Tabs from "./lib/Tabs.svelte";
   import WindowControls from "./lib/WindowControls.svelte";
   import { dragRegion, isMac } from "./lib/window";
@@ -41,7 +40,7 @@
   let projectIcon = $state<string | null>(null);
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
-  let notice = $state<string | null>(null);
+  let activity = $state<Activity | null>(null);
   /**
    * One spelling per folder: the backend reports a path as `D:\x` (new project)
    * or `D:/x/` (libgit2 workdir), so normalise separators and trailing slashes.
@@ -160,20 +159,27 @@
   async function network(label: string, op: () => Promise<string>) {
     busy = label;
     error = null;
+    const run: Activity = { label, state: "running", started: Date.now() };
+    activity = run;
+    let done: Activity;
     try {
-      await op();
-      notice = `${label} finished`;
-      setTimeout(() => (notice = null), 2500);
+      const out = await op();
+      done = { ...run, state: "done", ended: Date.now(), detail: out };
     } catch (e) {
-      showError(errorText(e));
-    } finally {
-      busy = null;
-      await refresh();
+      const msg = errorText(e);
+      done = { ...run, state: "failed", ended: Date.now(), detail: msg };
+      showError(msg);
     }
+    activity = done;
+    // The result stays a little longer when something went wrong.
+    setTimeout(() => activity === done && (activity = null), done.state === "failed" ? 15_000 : 6_000);
+    busy = null;
+    await refresh();
   }
 
   function closeRepo() {
     info = null;
+    activity = null;
     status = [];
     branches = [];
     rows = [];
@@ -227,14 +233,6 @@
         onSelect={(t) => (tab = t)}
       />
       <span class="spacer"></span>
-      <button class="ghost chip" title="Git account for this project" onclick={() => (tab = "settings")}>
-        <ProviderIcon name={projectAccount ? entryOf(projectAccount).icons[0] : "git"} size={14} />
-        {projectAccount ? projectAccount.label : "System git account"}
-      </button>
-      <span class="branch" title={current?.upstream ? `Tracks ${current.upstream}` : "No upstream branch"}>
-        <Icon name="branch" size={14} />
-        <span class="mono">{info.headBranch ?? "detached"}</span>
-      </span>
       <div class="sync btn-group" role="group" aria-label="Sync with remote">
         <button
           title="Fetch – download what changed on the remote, without touching your files"
@@ -296,13 +294,13 @@
       </main>
     </div>
 
+    <StatusBar {info} {current} account={projectAccount} {activity} onAccount={() => (tab = "settings")} />
+
     {#if error}
       <div class="toast error" role="alert">
         <pre>{error}</pre>
         <button class="ghost" onclick={() => (error = null)}>×</button>
       </div>
-    {:else if notice}
-      <div class="toast">{notice}</div>
     {/if}
   </div>
 {/if}
@@ -356,30 +354,6 @@
     flex: 1;
     align-self: stretch;
   }
-  .branch {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--text-dim);
-    max-width: 220px;
-  }
-  .branch .mono {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text);
-  }
-  .chip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 2px 10px;
-    color: var(--text-dim);
-  }
   .sync {
     margin-left: 4px;
   }
@@ -395,8 +369,8 @@
     color: var(--text);
   }
   .badge.strong {
-    background: var(--accent);
-    color: var(--accent-fg);
+    background: var(--unpushed);
+    color: #fff;
   }
   .spin {
     animation: spin 0.9s linear infinite;
@@ -456,7 +430,7 @@
   .toast {
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: 40px;
     max-width: 560px;
     padding: 10px 12px;
     border-radius: 8px;
