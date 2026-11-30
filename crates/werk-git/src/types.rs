@@ -172,3 +172,39 @@ pub struct CommitDetails {
     pub commit: CommitInfo,
     pub files: Vec<ChangedFile>,
 }
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TreeEntryKind {
+    Dir,
+    File,
+    Symlink,
+    Submodule,
+}
+
+/// One entry of a directory in a commit's tree.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeEntry {
+    pub name: String,
+    /// Full path from the repository root, with `/` separators.
+    pub path: String,
+    pub kind: TreeEntryKind,
+    /// Blob size in bytes (files and symlinks only).
+    pub size: Option<u64>,
+}
+
+/// Contents of a file as it was in a commit.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileContent {
+    pub path: String,
+    pub size: u64,
+    pub is_binary: bool,
+    /// The blob is a Git LFS pointer; `text` holds the pointer itself.
+    pub is_lfs_pointer: bool,
+    /// True when `text` was cut off because the file is too large.
+    pub truncated: bool,
+    /// UTF-8 (lossy) text, `None` for binary files.
+    pub text: Option<String>,
+}

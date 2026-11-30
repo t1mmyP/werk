@@ -190,3 +190,71 @@ select:focus {
   background: #26262b;
   border-radius: 5px;
 }
+
+/* Syntax highlighting (highlight.js classes) for the file and diff viewers. */
+.hljs-comment,
+.hljs-quote {
+  color: #6a6a74;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-meta .hljs-keyword {
+  color: #c792ea;
+}
+.hljs-built_in,
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  color: #82aaff;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #7fd1e8;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-addition {
+  color: #a5d68a;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: #f2a46b;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-property,
+.hljs-params {
+  color: #e8c37a;
+}
+.hljs-name,
+.hljs-tag,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: #f07f8a;
+}
+.hljs-meta,
+.hljs-deletion {
+  color: #9ba3b4;
+}
+.hljs-subst,
+.hljs-operator,
+.hljs-punctuation {
+  color: inherit;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+.hljs-link {
+  text-decoration: underline;
+}

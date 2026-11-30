@@ -4,12 +4,17 @@
     errorText,
     KIND_LETTER,
     relativeTime,
+    type ChangeKind,
     type CommitDetails,
+    type FileContent,
     type FileDiff,
     type GraphRow,
   } from "./api";
   import DiffView from "./DiffView.svelte";
   import GraphCell from "./GraphCell.svelte";
+  import FileContentView from "./FileContentView.svelte";
+  import FileTree from "./FileTree.svelte";
+  import Icon from "./Icon.svelte";
 
   let { rows, onError }: { rows: GraphRow[]; onError: (msg: string) => void } = $props();
 
@@ -19,6 +24,21 @@
   let diff = $state<FileDiff | null>(null);
   let diffLoading = $state(false);
 
+  // "changes": files touched by the commit + diff. "tree": every file in the
+  // commit, browsable as a folder tree, with its contents at that commit.
+  let mode = $state<"changes" | "tree">("changes");
+  let treeFile = $state<string | null>(null);
+  let treeExpanded = $state(new Set<string>());
+  let content = $state<FileContent | null>(null);
+  let contentLoading = $state(false);
+
+  /** The commit the file tree shows: the selected one, or HEAD while none is. */
+  const treeCommit = $derived(details?.commit.id ?? "HEAD");
+
+  const changed = $derived(
+    new Map<string, ChangeKind>((details?.files ?? []).map((f) => [f.path, f.kind])),
+  );
+
   const lanes = $derived(Math.min(Math.max(1, ...rows.map((r) => r.width)), 12));
 
   async function selectCommit(id: string) {
@@ -26,8 +46,11 @@
     selectedFile = null;
     diff = null;
     try {
-      details = await api.commitDetails(id);
-      if (details.files.length) selectFile(details.files[0].path);
+      const d = await api.commitDetails(id);
+      if (id !== selectedId) return;
+      details = d;
+      if (d.files.length) selectFile(d.files[0].path);
+      if (mode === "tree" && treeFile) openTreeFile(treeFile);
     } catch (e) {
       onError(errorText(e));
     }
@@ -43,6 +66,40 @@
       onError(errorText(e));
     } finally {
       diffLoading = false;
+    }
+  }
+
+  async function openTreeFile(path: string) {
+    const id = treeCommit;
+    treeFile = path;
+    contentLoading = true;
+    try {
+      const c = await api.commitFileContent(id, path);
+      if (id === treeCommit && path === treeFile) content = c;
+    } catch {
+      // The file does not exist in this commit (e.g. after switching commits).
+      if (id === treeCommit && path === treeFile) {
+        treeFile = null;
+        content = null;
+      }
+    } finally {
+      contentLoading = false;
+    }
+  }
+
+  function setMode(m: "changes" | "tree") {
+    if (mode === m) return;
+    mode = m;
+    if (m === "tree") {
+      // Start the tree on the file whose diff was open, with its folders expanded.
+      const start = treeFile ?? selectedFile;
+      if (start) {
+        const parts = start.split("/");
+        const next = new Set(treeExpanded);
+        for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join("/"));
+        treeExpanded = next;
+        if (changed.get(start) !== "deleted") openTreeFile(start);
+      }
     }
   }
 
@@ -107,21 +164,73 @@
           {/if}
         </div>
       </div>
-      <div class="split">
-        <ul class="files">
-          {#each details.files as f (f.path)}
-            <li class:selected={f.path === selectedFile} onclick={() => selectFile(f.path)}>
-              <span class="kind kind-{f.kind}">{KIND_LETTER[f.kind]}</span>
-              <span class="path" title={f.path}>{f.path}</span>
-            </li>
-          {:else}
-            <li class="dim">No file changes</li>
-          {/each}
-        </ul>
-        <div class="diff-pane"><DiffView {diff} loading={diffLoading} /></div>
+    {:else if rows.length}
+      <div class="meta head-note dim">
+        {mode === "tree"
+          ? "Showing the files at HEAD – select a commit to see the project at that point"
+          : "Select a commit to see its changes"}
       </div>
-    {:else}
-      <div class="dim empty">Select a commit</div>
+    {/if}
+    {#if rows.length}
+      <div class="split">
+        <div class="side">
+          <div class="mode" role="tablist">
+            <button
+              role="tab"
+              class:active={mode === "changes"}
+              aria-selected={mode === "changes"}
+              onclick={() => setMode("changes")}
+            >
+              <Icon name="changes" size={13} />Changes
+              {#if details}<span class="count">{details.files.length}</span>{/if}
+            </button>
+            <button
+              role="tab"
+              class:active={mode === "tree"}
+              aria-selected={mode === "tree"}
+              onclick={() => setMode("tree")}
+            >
+              <Icon name="tree" size={13} />All files
+            </button>
+          </div>
+          <div class="side-body">
+            {#if mode === "changes"}
+              <ul class="files">
+                {#each details?.files ?? [] as f (f.path)}
+                  <li class:selected={f.path === selectedFile} onclick={() => selectFile(f.path)}>
+                    <span class="kind kind-{f.kind}">{KIND_LETTER[f.kind]}</span>
+                    <span class="path" title={f.path}>{f.path}</span>
+                  </li>
+                {:else}
+                  <li class="dim">{details ? "No file changes" : "No commit selected"}</li>
+                {/each}
+              </ul>
+            {:else}
+              <FileTree
+                commitId={treeCommit}
+                {changed}
+                selected={treeFile}
+                bind:expanded={treeExpanded}
+                onSelect={openTreeFile}
+                {onError}
+              />
+            {/if}
+          </div>
+        </div>
+        <div class="diff-pane">
+          {#if mode === "changes"}
+            {#if details}
+              <DiffView {diff} loading={diffLoading} />
+            {:else}
+              <div class="dim empty">
+                Select a commit, or browse the project in <button class="link" onclick={() => setMode("tree")}>All files</button>
+              </div>
+            {/if}
+          {:else}
+            <FileContentView file={content} commitId={treeCommit} loading={contentLoading} />
+          {/if}
+        </div>
+      </div>
     {/if}
   </div>
 </div>
@@ -253,15 +362,58 @@
     min-height: 0;
     display: flex;
   }
-  .files {
+  .side {
     width: 300px;
     flex: none;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    background: var(--bg-2);
+  }
+  .mode {
+    display: flex;
+    gap: 2px;
+    margin: 6px 8px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+  .mode button {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .mode button:hover {
+    color: var(--text);
+  }
+  .mode button.active {
+    background: var(--bg-3);
+    color: var(--text);
+  }
+  .count {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-dim);
+  }
+  .side-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+  .files {
     list-style: none;
     margin: 0;
     padding: 4px 0;
-    overflow: auto;
-    border-right: 1px solid var(--border);
-    background: var(--bg-2);
   }
   .files li {
     display: flex;
@@ -283,6 +435,17 @@
   .diff-pane {
     flex: 1;
     min-width: 0;
+  }
+  .head-note {
+    font-size: 12px;
+  }
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+    text-decoration: underline;
+    font: inherit;
   }
   .empty {
     padding: 24px;

@@ -1,4 +1,4 @@
-use werk_git::{ChangeKind, Repo};
+use werk_git::{ChangeKind, Repo, TreeEntryKind};
 
 fn setup() -> (tempfile::TempDir, Repo) {
     let dir = tempfile::tempdir().unwrap();
@@ -81,4 +81,32 @@ fn clone_reports_progress_and_failures() {
         .run_with_progress(&["clone", "--", "file:///does/not/exist", "x"], |_| {})
         .unwrap_err();
     assert!(err.to_string().contains("does not exist") || err.to_string().contains("fatal"), "{err}");
+}
+
+#[test]
+fn browse_commit_tree() {
+    let (dir, repo) = setup();
+    std::fs::create_dir_all(dir.path().join("Assets/Scenes")).unwrap();
+    std::fs::write(dir.path().join("Assets/Scenes/main.unity"), "scene v1\n").unwrap();
+    std::fs::write(dir.path().join("readme.md"), "# hi\n").unwrap();
+    std::fs::write(dir.path().join("icon.bin"), [0u8, 1, 2, 0, 255]).unwrap();
+    repo.stage(&["Assets".into(), "readme.md".into(), "icon.bin".into()]).unwrap();
+    repo.commit("Initial", false).unwrap();
+    let id = repo.log(1).unwrap()[0].commit.id.clone();
+
+    let root = repo.commit_tree_dir(&id, "").unwrap();
+    let names: Vec<_> = root.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Assets", "icon.bin", "readme.md"]);
+    assert_eq!(root[0].kind, TreeEntryKind::Dir);
+    assert_eq!(root[2].size, Some(5));
+
+    let scenes = repo.commit_tree_dir(&id, "Assets/Scenes").unwrap();
+    assert_eq!(scenes[0].path, "Assets/Scenes/main.unity");
+
+    let text = repo.commit_file_content(&id, "Assets/Scenes/main.unity").unwrap();
+    assert_eq!(text.text.as_deref(), Some("scene v1\n"));
+    let bin = repo.commit_file_content(&id, "icon.bin").unwrap();
+    assert!(bin.is_binary && bin.text.is_none());
+    assert!(repo.commit_file_content(&id, "missing.txt").is_err());
+    assert_eq!(repo.commit_tree_dir("HEAD", "").unwrap().len(), 3);
 }

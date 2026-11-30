@@ -109,6 +109,22 @@ export interface ChangedFile {
   kind: ChangeKind;
 }
 
+export interface TreeEntry {
+  name: string;
+  path: string;
+  kind: "dir" | "file" | "symlink" | "submodule";
+  size: number | null;
+}
+
+export interface FileContent {
+  path: string;
+  size: number;
+  isBinary: boolean;
+  isLfsPointer: boolean;
+  truncated: boolean;
+  text: string | null;
+}
+
 export interface CommitDetails {
   commit: CommitInfo;
   files: ChangedFile[];
@@ -245,6 +261,12 @@ export const api = {
   commitDetails: (id: string) => invoke<CommitDetails>("commit_details", { id }),
   commitFileDiff: (id: string, path: string) =>
     invoke<FileDiff | null>("commit_file_diff", { id, path }),
+  commitTreeDir: (id: string, dir: string) => invoke<TreeEntry[]>("commit_tree_dir", { id, dir }),
+  commitFileContent: (id: string, path: string) =>
+    invoke<FileContent>("commit_file_content", { id, path }),
+  /** Raw bytes of a file in a commit (LFS objects resolved locally), for previews. */
+  commitFileBytes: (id: string, path: string) =>
+    invoke<ArrayBuffer>("commit_file_bytes", { id, path }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),

@@ -15,7 +15,9 @@ use std::sync::Mutex;
 use serde::Serialize;
 use werk_accounts::oauth::{self, DeviceCode, PollResult};
 use werk_accounts::{Account, AppSettings, ProjectSettings, Provider, Store, VerifiedIdentity};
-use werk_git::{BranchInfo, CommitDetails, FileDiff, GraphRow, Repo, RepoInfo, StatusEntry};
+use werk_git::{
+    BranchInfo, CommitDetails, FileContent, FileDiff, GraphRow, Repo, RepoInfo, StatusEntry, TreeEntry,
+};
 use tauri::{Manager, State};
 
 struct AppState {
@@ -182,6 +184,35 @@ async fn commit_file_diff(
     path: String,
 ) -> CmdResult<Option<FileDiff>> {
     with_repo(state, move |r| r.commit_file_diff(&id, &path)).await
+}
+
+#[tauri::command]
+async fn commit_tree_dir(
+    state: State<'_, AppState>,
+    id: String,
+    dir: String,
+) -> CmdResult<Vec<TreeEntry>> {
+    with_repo(state, move |r| r.commit_tree_dir(&id, &dir)).await
+}
+
+#[tauri::command]
+async fn commit_file_content(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CmdResult<FileContent> {
+    with_repo(state, move |r| r.commit_file_content(&id, &path)).await
+}
+
+/// Raw file bytes for previews, sent as a binary IPC response (an ArrayBuffer in JS).
+#[tauri::command]
+async fn commit_file_bytes(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CmdResult<tauri::ipc::Response> {
+    let bytes = with_repo(state, move |r| r.commit_file_bytes(&id, &path)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -523,6 +554,9 @@ pub fn run() {
             log,
             commit_details,
             commit_file_diff,
+            commit_tree_dir,
+            commit_file_content,
+            commit_file_bytes,
             working_file_diff,
             stage,
             unstage,
