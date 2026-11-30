@@ -1,8 +1,8 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
-  import { api, entryOf, errorText, type Account } from "./api";
+  import { onMount, untrack } from "svelte";
+  import { api, entryOf, errorText, type Account, type EngineKind } from "./api";
   import EngineIcon from "./EngineIcon.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
   import {
@@ -15,6 +15,7 @@
     PROGRAM_KINDS,
     settingsApi,
     type Defaults,
+    type EnginePreset,
     type Namespace,
     type NewProjectResult,
     type Program,
@@ -32,7 +33,7 @@
 
   type Stage = "template" | "project" | "hosting" | "summary" | "running" | "done";
   const STAGES: { id: Stage; label: string }[] = [
-    { id: "template", label: "Template" },
+    { id: "template", label: "Program & template" },
     { id: "project", label: "Project" },
     { id: "hosting", label: "Hosting & team" },
     { id: "summary", label: "Create" },
@@ -45,9 +46,14 @@
   let defaults = $state<Defaults | null>(null);
   let loadError = $state<string | null>(null);
 
-  // Step 1
-  let templateId = $state<string | null>(null);
+  // Step 1: program -> version -> engine preset or own template.
+  type Choice = { type: "preset" | "template"; id: string };
+  let kind = $state<EngineKind>("unreal");
   let installationId = $state<string | null>(null);
+  let choice = $state<Choice | null>(null);
+  let presets = $state<EnginePreset[]>([]);
+  let presetsLoading = $state(false);
+  let thumbs = $state<Record<string, string>>({});
   // Step 2
   let name = $state("");
   let folderName = $state("");
@@ -75,8 +81,44 @@
   let result = $state<NewProjectResult | null>(null);
   let runError = $state<string | null>(null);
 
-  const template = $derived(templates.find((t) => t.id === templateId) ?? null);
-  const program = $derived(template ? programs.find((p) => p.kind === template.program) ?? null : null);
+  /** Engine presets sit on top of the program's built-in template (folders, ignores, LFS). */
+  const baseTemplateId = $derived(`builtin.${kind}`);
+  const template = $derived(
+    templates.find((t) => t.id === (choice?.type === "template" ? choice.id : baseTemplateId)) ?? null,
+  );
+  const preset = $derived(choice?.type === "preset" ? presets.find((p) => p.id === choice!.id) ?? null : null);
+  const program = $derived(programs.find((p) => p.kind === kind) ?? null);
+  /** Own templates for the program; with engine presets the built-in one is their base, not a choice. */
+  const ownTemplates = $derived(
+    templates.filter((t) => t.program === kind && !(presets.length && t.id === baseTemplateId)),
+  );
+  /** One card per template; Unreal's Blueprint and C++ versions of it share a card. */
+  type PresetCard = { key: string; bp: EnginePreset | null; cpp: EnginePreset | null };
+  const presetGroups = $derived.by(() => {
+    const groups: { label: string | null; cards: PresetCard[] }[] = [];
+    for (const p of presets) {
+      let g = groups.find((x) => x.label === p.category);
+      if (!g) groups.push((g = { label: p.category, cards: [] }));
+      const key = `${p.category}|${p.name}`;
+      let card = g.cards.find((c) => c.key === key && !(p.cpp ? c.cpp : c.bp));
+      if (!card) g.cards.push((card = { key, bp: null, cpp: null }));
+      if (p.cpp) card.cpp = p;
+      else card.bp = p;
+    }
+    return groups;
+  });
+  /** Blueprint / C++ picked on a card that is not selected right now. */
+  let cardVariant = $state<Record<string, "bp" | "cpp">>({});
+  function shown(c: PresetCard): EnginePreset {
+    if (choice?.type === "preset" && c.cpp?.id === choice.id) return c.cpp;
+    if (choice?.type === "preset" && c.bp?.id === choice.id) return c.bp;
+    return (cardVariant[c.key] === "cpp" ? c.cpp : c.bp) ?? c.cpp ?? c.bp!;
+  }
+  function pickVariant(c: PresetCard, v: "bp" | "cpp") {
+    cardVariant = { ...cardVariant, [c.key]: v };
+    const p = v === "cpp" ? c.cpp : c.bp;
+    if (p) choice = { type: "preset", id: p.id };
+  }
   const installation = $derived(program?.installations.find((i) => i.id === installationId) ?? null);
   const account = $derived(accounts.find((a) => a.id === accountId) ?? null);
   const canHost = $derived(!!account && CAN_CREATE.has(account.provider) && account.hasToken);
@@ -85,11 +127,9 @@
   const people = $derived(lines(inviteText.replace(/[,;]/g, "\n")));
   const path = $derived(parentDir && folderName ? `${parentDir.replace(/[\\/]+$/, "")}${sep()}${folderName}` : "");
   const needsUnity = $derived(
-    !!template && template.program === "unity" && template.createEngineProject && !template.sourceDir && !installation,
+    kind === "unity" && !installation && (!!preset || (!!template && template.createEngineProject && !template.sourceDir)),
   );
-  const groups = $derived(
-    PROGRAM_KINDS.map((k) => ({ kind: k, items: templates.filter((t) => t.program === k) })).filter((g) => g.items.length),
-  );
+  const kinds = $derived(PROGRAM_KINDS.filter((k) => templates.some((t) => t.program === k)));
 
   /** `autofocus` is ignored for elements added after page load. */
   function focus(el: HTMLInputElement) {
@@ -119,7 +159,8 @@
       const d = defaults!;
       parentDir = d.projectsDir ?? "";
       isPrivate = d.privateRepos;
-      pickTemplate(templates.find((t) => t.id === d.lastTemplateId) ?? templates[0]);
+      const last = templates.find((t) => t.id === d.lastTemplateId);
+      pickKind(last?.program ?? "unreal", last && !last.builtin ? { type: "template", id: last.id } : null);
     } catch (e) {
       loadError = errorText(e);
     }
@@ -140,12 +181,53 @@
     }
   }
 
-  function pickTemplate(t: Template | undefined) {
-    if (!t) return;
-    templateId = t.id;
-    const p = programs.find((x) => x.kind === t.program);
+  function pickKind(k: EngineKind, initial: Choice | null = null) {
+    kind = k;
+    const p = programs.find((x) => x.kind === k);
     installationId = p?.defaultInstallation ?? p?.installations[0]?.id ?? null;
+    choice = initial;
   }
+
+  // Presets of the chosen program version. Keeps the choice if this version has it, else Blank.
+  let presetsToken = 0;
+  $effect(() => {
+    const [k, inst] = [kind, installationId];
+    const token = ++presetsToken;
+    presetsLoading = true;
+    settingsApi
+      .enginePresets(k, inst)
+      .then((list) => {
+        if (token !== presetsToken) return;
+        presets = list;
+        const current = untrack(() => choice);
+        const keep =
+          (current?.type === "preset" && list.some((p) => p.id === current.id)) ||
+          (current?.type === "template" && templates.some((t) => t.id === current.id && t.program === k));
+        if (!keep) {
+          const first = list.find((p) => p.blank) ?? list[0];
+          const own = templates.filter((t) => t.program === k);
+          choice = first
+            ? { type: "preset", id: first.id }
+            : own.length
+              ? { type: "template", id: (own.find((t) => t.builtin) ?? own[0]).id }
+              : null;
+        }
+        for (const p of list.filter((p) => p.hasThumbnail)) {
+          const key = `${inst}:${p.id}`;
+          if (untrack(() => thumbs[key])) continue;
+          settingsApi.enginePresetThumbnail(k, inst, p.id).then((url) => {
+            if (url) thumbs = { ...thumbs, [key]: url };
+          });
+        }
+      })
+      .catch((e) => {
+        if (token === presetsToken) presets = [];
+        console.error(e);
+      })
+      .finally(() => {
+        if (token === presetsToken) presetsLoading = false;
+      });
+  });
 
   // Folder and repository names follow the project name until edited by hand.
   $effect(() => {
@@ -188,7 +270,7 @@
   const stageOk = $derived.by(() => {
     switch (stage) {
       case "template":
-        return !!template && !needsUnity;
+        return !!template && !!choice && !presetsLoading && !needsUnity;
       case "project":
         return !!name.trim() && !targetProblem;
       case "hosting":
@@ -219,6 +301,7 @@
         folderName,
         templateId: template.id,
         installationId,
+        presetId: preset?.id ?? null,
         accountId,
         remote: willHost ? { namespace: namespace || null, repoName: repoName.trim(), description, private: isPrivate } : null,
         invites: canInvite ? people : [],
@@ -268,26 +351,18 @@
       {#if loadError}
         <div class="msg">{loadError}</div>
       {:else if stage === "template"}
-        <p class="lead dim">What are you building? Templates set up folders, .gitignore and Git LFS for the program.</p>
-        <div class="cards">
-          {#each groups as g (g.kind)}
-            {#each g.items as t (t.id)}
-              <button class="card" class:active={templateId === t.id} onclick={() => pickTemplate(t)}>
-                <span class="card-head">
-                  <EngineIcon kind={t.program} size={18} />{#if t.program === "generic"}<span class="dim">◇</span>{/if}
-                  <b>{t.name}</b>
-                  {#if !t.builtin}<span class="badge">custom</span>{/if}
-                </span>
-                <span class="dim small prog">{PROGRAM_INFO[t.program].label}</span>
-                <span class="dim small">{t.description}</span>
-              </button>
-            {/each}
+        <div class="prog-tabs" role="tablist">
+          {#each kinds as k (k)}
+            <button role="tab" class="prog-tab" class:active={kind === k} aria-selected={kind === k} onclick={() => pickKind(k)}>
+              <EngineIcon kind={k} size={16} />{#if k === "generic"}<span class="dim">◇</span>{/if}
+              {PROGRAM_INFO[k].label}
+            </button>
           {/each}
         </div>
 
-        {#if template && program && template.program !== "generic"}
+        {#if program && kind !== "generic"}
           <div class="version">
-            <label class="field">{PROGRAM_INFO[template.program].label} version
+            <label class="field">{PROGRAM_INFO[kind].label} version
               <select bind:value={installationId}>
                 {#each program.installations as i (i.id)}
                   <option value={i.id}>{i.version ?? "unknown version"} — {i.path}</option>
@@ -297,9 +372,81 @@
             </label>
             <button class="ghost linkish" onclick={() => settingsApi.openSettings("programs")}>Manage programs ↗</button>
           </div>
-          {#if needsUnity}
-            <div class="msg">This template lets Unity create the project, but no Unity editor is selected. Add one under Settings › Programs, or pick another template.</div>
-          {/if}
+        {/if}
+
+        {#if presetsLoading && !presets.length}
+          <p class="dim small">Reading the templates of this version…</p>
+        {/if}
+        {#each presetGroups as g (g.label)}
+          {#if g.label && presetGroups.length > 1}<h3 class="group">{g.label}</h3>{:else}<div class="gap"></div>{/if}
+          <div class="cards">
+            {#each g.cards as c (c.key)}
+              {@const p = shown(c)}
+              {@const thumb = thumbs[`${installationId}:${(c.bp ?? c.cpp)!.id}`] ?? thumbs[`${installationId}:${p.id}`]}
+              {@const active = choice?.type === "preset" && (choice.id === c.bp?.id || choice.id === c.cpp?.id)}
+              <div
+                class="card"
+                class:active
+                role="button"
+                tabindex="0"
+                aria-pressed={active}
+                onclick={() => (choice = { type: "preset", id: p.id })}
+                onkeydown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    choice = { type: "preset", id: p.id };
+                  }
+                }}
+              >
+                <span class="card-head">
+                  {#if thumb}<img class="thumb" src={thumb} alt="" />{:else}<EngineIcon {kind} size={18} />{/if}
+                  <b class="grow">{p.name}</b>
+                  {#if c.bp && c.cpp}
+                    <span class="variant" role="group" aria-label="Blueprint or C++">
+                      {#each [["bp", "BP"], ["cpp", "C++"]] as [v, label] (v)}
+                        <button
+                          class:on={(v === "cpp") === p.cpp}
+                          title={v === "cpp" ? "C++ (needs Visual Studio or Rider)" : "Blueprint (no compiler needed)"}
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            pickVariant(c, v as "bp" | "cpp");
+                          }}>{label}</button
+                        >
+                      {/each}
+                    </span>
+                  {:else if p.cpp}<span class="badge">C++</span>{/if}
+                </span>
+                <span class="dim small desc">{p.description}</span>
+              </div>
+            {/each}
+          </div>
+        {/each}
+
+        {#if ownTemplates.length}
+          <h3 class="group">{presets.length ? "Your templates" : "Templates"}</h3>
+          <div class="cards">
+            {#each ownTemplates as t (t.id)}
+              <button
+                class="card"
+                class:active={choice?.type === "template" && choice.id === t.id}
+                onclick={() => (choice = { type: "template", id: t.id })}
+              >
+                <span class="card-head">
+                  <EngineIcon kind={t.program} size={18} />{#if t.program === "generic"}<span class="dim">◇</span>{/if}
+                  <b>{t.name}</b>
+                  {#if !t.builtin}<span class="badge">custom</span>{/if}
+                </span>
+                <span class="dim small desc">{t.description}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#if needsUnity}
+          <div class="msg">Unity creates this project, but no Unity editor is selected. Add one under Settings › Programs, or pick another template.</div>
+        {/if}
+        {#if preset?.cpp}
+          <p class="dim small">C++ template: Unreal builds the code the first time you open the project. This needs Visual Studio or Rider with the C++ game development tools.</p>
         {/if}
         <p class="dim small foot">
           Templates are managed in <button class="ghost linkish inline" onclick={() => settingsApi.openSettings("templates")}>Settings › Templates</button>.
@@ -398,8 +545,8 @@
 
       {:else if stage === "summary"}
         <div class="summary">
-          <div><span class="dim">Template</span> {template?.name}</div>
-          {#if installation}<div><span class="dim">Version</span> {PROGRAM_INFO[template!.program].label} {installation.version ?? ""}</div>{/if}
+          <div><span class="dim">Template</span> {preset ? `${preset.name}${preset.cpp ? " (C++)" : ""}` : template?.name}</div>
+          {#if installation}<div><span class="dim">Version</span> {PROGRAM_INFO[kind].label} {installation.version ?? ""}</div>{/if}
           <div><span class="dim">Name</span> {name}</div>
           <div><span class="dim">Folder</span> <span class="mono">{path}</span></div>
           <div><span class="dim">Account</span> {account ? `${account.label} (${account.username} @ ${account.host})` : "System git identity"}</div>
@@ -411,7 +558,7 @@
           </div>
           {#if canInvite && people.length}<div><span class="dim">Invite</span> {people.join(", ")} · {ROLE_LABEL[role]}</div>{/if}
         </div>
-        {#if template?.createEngineProject && template.program === "unity" && !template.sourceDir}
+        {#if kind === "unity" && (preset || (template?.createEngineProject && !template.sourceDir))}
           <p class="dim small">Unity creates the project in batch mode. This can take a few minutes.</p>
         {/if}
 
@@ -564,6 +711,37 @@
     padding: 12px;
     background: var(--bg);
   }
+  div.card {
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  div.card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .variant {
+    display: inline-flex;
+    flex: none;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .variant button {
+    border: 0;
+    border-radius: 0;
+    padding: 1px 6px;
+    font-size: 10px;
+    background: transparent;
+    color: var(--text-dim);
+  }
+  .variant button + button {
+    border-left: 1px solid var(--border);
+  }
+  .variant button.on {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
   .card:hover {
     background: var(--accent-soft);
   }
@@ -571,10 +749,46 @@
     border-color: var(--accent);
     background: var(--selection);
   }
-  .prog {
+  .prog-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .prog-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--bg);
+  }
+  .prog-tab.active {
+    border-color: var(--accent);
+    background: var(--selection);
+  }
+  .group {
+    margin: 18px 0 8px;
+    font-size: 11px;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    font-size: 10px;
+    color: var(--text-dim);
+  }
+  .gap {
+    height: 14px;
+  }
+  .thumb {
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex: none;
+  }
+  .desc {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .card-head {
     display: flex;

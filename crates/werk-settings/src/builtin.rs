@@ -191,12 +191,13 @@ pub fn templates() -> Vec<Template> {
             )
         },
         Template {
-            folders: strings(&["Docs", "Source Assets"]),
+            folders: strings(&["Content", "Docs", "Source Assets"]),
             gitignore_extra: "# Raw source files outside the engine\n/Source Assets/**/*.tmp\n".into(),
+            create_engine_project: true,
             ..template(
                 "unreal",
                 "Unreal project",
-                "Repository prepared for an Unreal Engine project (ignores, LFS + file locking for .uasset/.umap). Create the .uproject from the Unreal launcher into this folder.",
+                "Blank Unreal Engine project (.uproject, default config, Content folder) with ignores and LFS + file locking for .uasset/.umap.",
                 EngineKind::Unreal,
             )
         },

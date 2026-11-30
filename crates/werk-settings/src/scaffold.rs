@@ -1,11 +1,11 @@
 //! Writes a template into a new project folder (files only, no git).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use werk_project::{Engine, EngineKind, ProjectFile, ProjectSection};
 
 use crate::error::{Error, Result};
+use crate::presets;
 use crate::model::{Program, Template};
 
 /// Values for the `{{…}}` placeholders in template files.
@@ -82,13 +82,15 @@ pub fn check_target(root: &Path) -> Result<()> {
 
 /// Builds the project: copies the template's source folder, creates folders and
 /// files, `.gitignore`, `.gitattributes` and `.werk/project.toml`.
-/// `engine_exe` is the installation the engine project is created with (Unity).
+/// `engine_exe` is the installation the engine project is created with, `preset`
+/// the engine preset to start from (see [`presets`]; `None` = blank).
 pub fn scaffold(
     root: &Path,
     template: &Template,
     program: &Program,
     vars: &Vars,
     engine_exe: Option<&Path>,
+    preset: Option<&str>,
 ) -> Result<Scaffolded> {
     check_target(root)?;
     std::fs::create_dir_all(root)?;
@@ -106,8 +108,8 @@ pub fn scaffold(
     } else {
         root.join(vars.render(&template.engine_folder))
     };
-    if template.create_engine_project && werk_project::detect(root).is_none() {
-        create_engine_project(template.program, engine_exe, &engine_dir, vars)?;
+    if (template.create_engine_project || preset.is_some()) && werk_project::detect(root).is_none() {
+        presets::create(template.program, engine_exe, preset, &engine_dir, vars)?;
     }
 
     let folders: Vec<PathBuf> = template.folders.iter().map(|f| root.join(vars.render(f))).collect();
@@ -218,60 +220,6 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Lets the engine create its own project skeleton where that is possible
-/// without user interaction.
-fn create_engine_project(kind: EngineKind, exe: Option<&Path>, dir: &Path, vars: &Vars) -> Result<()> {
-    match kind {
-        EngineKind::Godot => {
-            std::fs::create_dir_all(dir)?;
-            let features = vars
-                .version
-                .as_deref()
-                .and_then(|v| {
-                    let mut p = v.split('.');
-                    Some(format!("{}.{}", p.next()?, p.next().unwrap_or("0")))
-                })
-                .unwrap_or_else(|| "4.3".into());
-            let text = format!(
-                "; Engine configuration file.\nconfig_version=5\n\n[application]\n\nconfig/name=\"{}\"\nconfig/features=PackedStringArray(\"{features}\", \"Forward Plus\")\n",
-                vars.name.replace('"', "'")
-            );
-            std::fs::write(dir.join("project.godot"), text)?;
-            Ok(())
-        }
-        EngineKind::Unity => {
-            let Some(exe) = exe else {
-                return Err(Error::Invalid(
-                    "no Unity editor selected – add one under Settings › Programs, or untick \"create engine project\"".into(),
-                ));
-            };
-            let exe = unity_binary(exe);
-            let mut cmd = Command::new(&exe);
-            cmd.args(["-batchmode", "-quit", "-nographics", "-createProject"]).arg(dir);
-            let out = cmd
-                .output()
-                .map_err(|e| Error::Invalid(format!("could not start Unity ({}): {e}", exe.display())))?;
-            if !dir.join("ProjectSettings").is_dir() {
-                let log = String::from_utf8_lossy(&out.stdout);
-                let tail: String = log.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-                return Err(Error::Invalid(format!("Unity did not create the project.\n{tail}")));
-            }
-            Ok(())
-        }
-        // Unreal and TouchDesigner have no headless "new project": use a template folder.
-        _ => Ok(()),
-    }
-}
-
-/// On macOS the installation path is the .app bundle; the binary is inside.
-fn unity_binary(path: &Path) -> PathBuf {
-    if path.extension().is_some_and(|e| e == "app") {
-        path.join("Contents").join("MacOS").join("Unity")
-    } else {
-        path.to_path_buf()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,7 +239,7 @@ mod tests {
         let tpl = builtin::templates().into_iter().find(|t| t.id == "builtin.touchdesigner").unwrap();
         let program = builtin::program(EngineKind::TouchDesigner);
         let vars = Vars::new("Night Show", EngineKind::TouchDesigner, Some("2025.33230".into()));
-        let out = scaffold(&root, &tpl, &program, &vars, None).unwrap();
+        let out = scaffold(&root, &tpl, &program, &vars, None, None).unwrap();
         assert!(root.join("Media/.gitkeep").is_file());
         assert!(!root.join("Scripts/.gitkeep").exists(), "Scripts has a README");
         assert!(std::fs::read_to_string(root.join("README.md")).unwrap().starts_with("# Night Show"));
@@ -309,9 +257,25 @@ mod tests {
         let root = t.path().join("g");
         let tpl = builtin::templates().into_iter().find(|t| t.id == "builtin.godot").unwrap();
         let vars = Vars::new("G", EngineKind::Godot, Some("4.4.1".into()));
-        let out = scaffold(&root, &tpl, &builtin::program(EngineKind::Godot), &vars, None).unwrap();
+        let out = scaffold(&root, &tpl, &builtin::program(EngineKind::Godot), &vars, None, None).unwrap();
         let e = out.engine.unwrap();
         assert_eq!((e.version.as_deref(), e.project_file.as_deref()), (Some("4.4.1"), Some("project.godot")));
+    }
+
+    #[test]
+    fn scaffolds_unreal_project() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("moon");
+        let tpl = builtin::templates().into_iter().find(|t| t.id == "builtin.unreal").unwrap();
+        let vars = Vars::new("Moon Fall: Demo!", EngineKind::Unreal, Some("5.7".into()));
+        let out = scaffold(&root, &tpl, &builtin::program(EngineKind::Unreal), &vars, None, None).unwrap();
+        let e = out.engine.unwrap();
+        assert_eq!((e.version.as_deref(), e.project_file.as_deref()), (Some("5.7"), Some("MoonFallDemo.uproject")));
+        let up: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("MoonFallDemo.uproject")).unwrap()).unwrap();
+        assert_eq!(up["EngineAssociation"], "5.7");
+        assert!(root.join("Config/DefaultEngine.ini").is_file());
+        assert!(std::fs::read_to_string(root.join("Config/DefaultGame.ini")).unwrap().contains("ProjectName=Moon Fall: Demo!"));
+        assert!(root.join("Content/.gitkeep").is_file());
     }
 
     #[test]

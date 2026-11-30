@@ -693,6 +693,8 @@ pub fn run() {
             new_project::check_project_target,
             new_project::project_slug,
             new_project::create_project,
+            new_project::engine_presets,
+            new_project::engine_preset_thumbnail,
             clone::open_clone_window,
             clone::account_repos,
             clone::clone_folder_name,

@@ -68,6 +68,8 @@ export interface NewProjectRequest {
   folderName: string;
   templateId: string;
   installationId: string | null;
+  /** Engine preset (`enginePresets`); null = the template's own setup. */
+  presetId: string | null;
   accountId: string | null;
   remote: { namespace: string | null; repoName: string; description: string; private: boolean } | null;
   invites: string[];
@@ -86,6 +88,17 @@ export interface NewProjectResult {
   remote: HostedRepo | null;
   invites: { who: string; ok: boolean; message: string }[];
   warnings: string[];
+}
+
+/** A starting point an installed engine version ships with (or Blank). */
+export interface EnginePreset {
+  id: string;
+  name: string;
+  description: string;
+  category: string | null;
+  cpp: boolean;
+  blank: boolean;
+  hasThumbnail: boolean;
 }
 
 export type StepId = "folder" | "git" | "remote" | "push" | "invite";
@@ -127,6 +140,10 @@ export const settingsApi = {
   checkTarget: (parentDir: string, folderName: string) =>
     invoke<string | null>("check_project_target", { parentDir, folderName }),
   slug: (name: string) => invoke<string>("project_slug", { name }),
+  enginePresets: (kind: EngineKind, installationId: string | null) =>
+    invoke<EnginePreset[]>("engine_presets", { kind, installationId }),
+  enginePresetThumbnail: (kind: EngineKind, installationId: string | null, presetId: string) =>
+    invoke<string | null>("engine_preset_thumbnail", { kind, installationId, presetId }),
   createProject: (request: NewProjectRequest) => invoke<NewProjectResult>("create_project", { request }),
 };
 
