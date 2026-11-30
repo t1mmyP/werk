@@ -1,8 +1,13 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { FileDiff } from "./api";
   import { highlightLines, languageFor } from "./highlight";
 
-  let { diff, loading = false }: { diff: FileDiff | null; loading?: boolean } = $props();
+  let {
+    diff,
+    loading = false,
+    actions,
+  }: { diff: FileDiff | null; loading?: boolean; actions?: Snippet } = $props();
 
   /**
    * Highlighted HTML per hunk line, or null for plain text. Each hunk's old side
@@ -41,6 +46,7 @@
       <span class="kind kind-{diff.kind}">{diff.kind[0].toUpperCase()}</span>
       {#if diff.oldPath}<span class="dim">{diff.oldPath} →</span>{/if}
       <span>{diff.path}</span>
+      {#if actions}<span class="spacer"></span>{@render actions()}{/if}
     </div>
     {#if diff.isBinary}
       <div class="empty dim">Binary file — no text diff available</div>
@@ -86,6 +92,9 @@
     display: flex;
     gap: 6px;
     align-items: center;
+  }
+  .spacer {
+    flex: 1;
   }
   .empty {
     padding: 24px;

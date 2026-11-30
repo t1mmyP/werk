@@ -267,6 +267,9 @@ export const api = {
   /** Raw bytes of a file in a commit (LFS objects resolved locally), for previews. */
   commitFileBytes: (id: string, path: string) =>
     invoke<ArrayBuffer>("commit_file_bytes", { id, path }),
+  /** A working-copy file as of the last commit, the index (staged) or on disk. */
+  workingFileBytes: (path: string, source: "head" | "index" | "workdir") =>
+    invoke<ArrayBuffer>("working_file_bytes", { path, source }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),

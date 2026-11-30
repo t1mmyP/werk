@@ -216,6 +216,17 @@ async fn commit_file_bytes(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Raw bytes of a working-copy file (`source`: "head", "index" or "workdir") for previews.
+#[tauri::command]
+async fn working_file_bytes(
+    state: State<'_, AppState>,
+    path: String,
+    source: String,
+) -> CmdResult<tauri::ipc::Response> {
+    let bytes = with_repo(state, move |r| r.working_file_bytes(&path, &source)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 async fn working_file_diff(
     state: State<'_, AppState>,
@@ -574,6 +585,7 @@ pub fn run() {
             commit_tree_dir,
             commit_file_content,
             commit_file_bytes,
+            working_file_bytes,
             working_file_diff,
             stage,
             unstage,
