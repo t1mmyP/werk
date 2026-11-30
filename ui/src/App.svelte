@@ -303,7 +303,7 @@
         {:else if tab === "changes"}
           <ChangesView {info} {status} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
-          <HistoryView {rows} onError={showError} />
+          <HistoryView {rows} canPush={info.remotes.length > 0} onChanged={refresh} onError={showError} />
         {:else if tab === "pulls"}
           <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else if tab === "releases"}

@@ -467,6 +467,41 @@ impl Repo {
         self.cli().commit(message, amend).map(drop)
     }
 
+    /// The remote tags are pushed to: `origin`, else the first one.
+    fn default_remote(&self) -> Result<String> {
+        let remotes = self.inner.remotes()?;
+        let names: Vec<&str> = remotes.iter().flatten().collect();
+        names
+            .iter()
+            .find(|r| **r == "origin")
+            .or(names.first())
+            .map(|r| r.to_string())
+            .ok_or_else(|| Error::Other("no remote configured".into()))
+    }
+
+    /// Tags commit `target`; with `push`, also publishes the tag to the default remote.
+    pub fn create_tag(&self, name: &str, target: &str, message: Option<&str>, push: bool) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Other("tag name must not be empty".into()));
+        }
+        self.cli().create_tag(name, target, message)?;
+        if push {
+            let remote = self.default_remote()?;
+            self.cli().push_tag(&remote, name)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes a local tag; with `remote`, also removes it from the default remote.
+    pub fn delete_tag(&self, name: &str, remote: bool) -> Result<()> {
+        if remote {
+            let r = self.default_remote()?;
+            self.cli().delete_remote_tag(&r, name)?;
+        }
+        self.cli().delete_tag(name)
+    }
+
     /// Pushes HEAD; if the branch has no upstream yet, publishes it to `origin`
     /// (or the first remote) and sets the upstream.
     pub fn push(&self) -> Result<String> {

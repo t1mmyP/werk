@@ -240,6 +240,30 @@ impl GitCli {
         self.run(&["branch", if force { "-D" } else { "-d" }, name]).map(drop)
     }
 
+    /// Creates a tag on `target` (a commit id or ref). With a message it is an
+    /// annotated tag, otherwise a lightweight one.
+    pub fn create_tag(&self, name: &str, target: &str, message: Option<&str>) -> Result<()> {
+        match message.map(str::trim).filter(|m| !m.is_empty()) {
+            Some(m) => self.run_with_input(&["tag", "--annotate", "--file=-", "--", name, target], Some(m.as_bytes())),
+            None => self.run(&["tag", "--", name, target]),
+        }
+        .map(drop)
+    }
+
+    pub fn delete_tag(&self, name: &str) -> Result<()> {
+        self.run(&["tag", "--delete", "--", name]).map(drop)
+    }
+
+    /// Pushes a single tag to `remote`.
+    pub fn push_tag(&self, remote: &str, name: &str) -> Result<String> {
+        self.run(&["push", remote, &format!("refs/tags/{name}")])
+    }
+
+    /// Removes a tag from `remote`.
+    pub fn delete_remote_tag(&self, remote: &str, name: &str) -> Result<String> {
+        self.run(&["push", "--delete", remote, &format!("refs/tags/{name}")])
+    }
+
     pub fn fetch(&self) -> Result<String> {
         self.run(&["fetch", "--all", "--prune"])
     }

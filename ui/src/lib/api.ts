@@ -278,6 +278,10 @@ export const api = {
     invoke<void>("create_branch", { name, start, checkout }),
   deleteBranch: (name: string, force: boolean) =>
     invoke<void>("delete_branch", { name, force }),
+  /** message: null = lightweight tag, otherwise annotated. push: also publish to the remote. */
+  createTag: (name: string, target: string, message: string | null, push: boolean) =>
+    invoke<void>("create_tag", { name, target, message, push }),
+  deleteTag: (name: string, remote: boolean) => invoke<void>("delete_tag", { name, remote }),
   fetch: () => invoke<string>("fetch"),
   pull: () => invoke<string>("pull"),
   push: () => invoke<string>("push"),

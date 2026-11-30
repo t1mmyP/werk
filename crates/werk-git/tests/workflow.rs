@@ -110,3 +110,53 @@ fn browse_commit_tree() {
     assert!(repo.commit_file_content(&id, "missing.txt").is_err());
     assert_eq!(repo.commit_tree_dir("HEAD", "").unwrap().len(), 3);
 }
+
+#[test]
+fn create_push_and_delete_tags() {
+    use werk_git::RefKind;
+    let (dir, repo) = setup();
+    std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+    repo.stage(&["a.txt".into()]).unwrap();
+    repo.commit("First", false).unwrap();
+    let first = repo.log(10).unwrap()[0].commit.id.clone();
+    std::fs::write(dir.path().join("a.txt"), "b\n").unwrap();
+    repo.stage(&["a.txt".into()]).unwrap();
+    repo.commit("Second", false).unwrap();
+
+    let tags_on = |id: &str| -> Vec<String> {
+        repo.log(10)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.commit.id == id)
+            .unwrap()
+            .commit
+            .refs
+            .into_iter()
+            .filter(|r| r.kind == RefKind::Tag)
+            .map(|r| r.name)
+            .collect()
+    };
+
+    // Lightweight and annotated tags both show up on the tagged commit.
+    repo.create_tag("v0.1", &first, None, false).unwrap();
+    repo.create_tag("v0.1-notes", &first, Some("Release notes"), false).unwrap();
+    let mut tags = tags_on(&first);
+    tags.sort();
+    assert_eq!(tags, ["v0.1", "v0.1-notes"]);
+    assert!(repo.create_tag("  ", &first, None, false).is_err());
+    // Pushing without a remote fails, but the local tag exists.
+    assert!(repo.create_tag("v0.2", "HEAD", None, true).is_err());
+
+    // With a remote, the tag lands there too, and remote deletion removes it.
+    let remote = tempfile::tempdir().unwrap();
+    werk_git::GitCli::new(remote.path()).run(&["init", "--bare", "-q"]).unwrap();
+    repo.cli().run(&["remote", "add", "origin", remote.path().to_str().unwrap()]).unwrap();
+    repo.create_tag("v1.0", "HEAD", Some("One"), true).unwrap();
+    let remote_tags = || werk_git::GitCli::new(remote.path()).run(&["tag"]).unwrap();
+    assert_eq!(remote_tags().trim(), "v1.0");
+
+    repo.delete_tag("v1.0", true).unwrap();
+    assert_eq!(remote_tags().trim(), "");
+    repo.delete_tag("v0.1", false).unwrap();
+    assert_eq!(tags_on(&first), ["v0.1-notes"]);
+}

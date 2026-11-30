@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from "@tauri-apps/plugin-dialog";
   import {
     api,
     errorText,
@@ -16,7 +17,18 @@
   import FileTree from "./FileTree.svelte";
   import Icon from "./Icon.svelte";
 
-  let { rows, onError }: { rows: GraphRow[]; onError: (msg: string) => void } = $props();
+  let {
+    rows,
+    canPush = false,
+    onChanged,
+    onError,
+  }: {
+    rows: GraphRow[];
+    /** The repository has a remote, so new tags can be published. */
+    canPush?: boolean;
+    onChanged: () => Promise<void>;
+    onError: (msg: string) => void;
+  } = $props();
 
   let selectedId = $state<string | null>(null);
   let details = $state<CommitDetails | null>(null);
@@ -39,9 +51,62 @@
     new Map<string, ChangeKind>((details?.files ?? []).map((f) => [f.path, f.kind])),
   );
 
+  /** Tags on the selected commit, from the live rows so they update after a refresh. */
+  const selectedTags = $derived(
+    (rows.find((r) => r.commit.id === selectedId)?.commit.refs ?? []).filter((r) => r.kind === "tag"),
+  );
+
+  // Inline "new tag" form for the selected commit.
+  let tagging = $state(false);
+  let tagName = $state("");
+  let tagMessage = $state("");
+  let tagPush = $state(true);
+  let tagBusy = $state(false);
+
+  function startTag() {
+    tagging = true;
+    tagName = "";
+    tagMessage = "";
+    tagPush = canPush;
+  }
+
+  async function createTag() {
+    const name = tagName.trim().replace(/^#/, "");
+    if (!name || !selectedId || tagBusy) return;
+    tagBusy = true;
+    try {
+      await api.createTag(name, selectedId, tagMessage.trim() || null, canPush && tagPush);
+      tagging = false;
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      tagBusy = false;
+    }
+    await onChanged();
+  }
+
+  async function deleteTag(name: string) {
+    if (!(await ask(`Delete tag "#${name}"?`, { title: "Delete tag", kind: "warning" }))) return;
+    const remote =
+      canPush &&
+      (await ask(`Also delete "#${name}" from the remote?`, {
+        title: "Delete tag",
+        kind: "warning",
+        okLabel: "Delete on remote too",
+        cancelLabel: "Only here",
+      }));
+    try {
+      await api.deleteTag(name, remote);
+    } catch (e) {
+      onError(errorText(e));
+    }
+    await onChanged();
+  }
+
   const lanes = $derived(Math.min(Math.max(1, ...rows.map((r) => r.width)), 12));
 
   async function selectCommit(id: string) {
+    if (id !== selectedId) tagging = false;
     selectedId = id;
     selectedFile = null;
     diff = null;
@@ -127,13 +192,18 @@
         aria-selected={row.commit.id === selectedId}
         tabindex="-1"
         onclick={() => selectCommit(row.commit.id)}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          selectCommit(row.commit.id);
+          startTag();
+        }}
         onkeydown={() => {}}
       >
         <span class="push-dot" title={row.commit.pushed ? undefined : "Not pushed yet"}></span>
         <GraphCell {row} {lanes} />
         <div class="summary">
           {#each row.commit.refs as r}
-            <span class="ref ref-{r.kind}" class:head={r.isHead}>{r.name}</span>
+            <span class="ref ref-{r.kind}" class:head={r.isHead}>{r.kind === "tag" ? `#${r.name}` : r.name}</span>
           {/each}
           <span class="text">{row.commit.summary}</span>
         </div>
@@ -151,6 +221,37 @@
       <div class="meta">
         {#if !details.commit.pushed}
           <div class="unpushed-note"><span class="push-dot"></span>Not pushed yet – only on this computer</div>
+        {/if}
+        <div class="tags">
+          {#each selectedTags as t (t.name)}
+            <span class="ref ref-tag">
+              #{t.name}
+              <button class="tag-x" title="Delete tag" aria-label="Delete tag {t.name}" onclick={() => deleteTag(t.name)}>×</button>
+            </span>
+          {/each}
+          {#if !tagging}
+            <button class="add-tag" title="Tag this commit (or right-click it in the list)" onclick={startTag}>+ Tag</button>
+          {/if}
+        </div>
+        {#if tagging}
+          <form
+            class="tag-form"
+            onsubmit={(e) => {
+              e.preventDefault();
+              createTag();
+            }}
+            onkeydown={(e) => e.key === "Escape" && (tagging = false)}
+          >
+            <span class="hash">#</span>
+            <!-- svelte-ignore a11y_autofocus -->
+            <input class="tag-name" placeholder="v1.0.0" bind:value={tagName} autofocus disabled={tagBusy} />
+            <input class="tag-msg" placeholder="Message (optional)" bind:value={tagMessage} disabled={tagBusy} />
+            {#if canPush}
+              <label class="dim"><input type="checkbox" bind:checked={tagPush} disabled={tagBusy} /> Push</label>
+            {/if}
+            <button type="submit" disabled={!tagName.trim() || tagBusy}>{tagBusy ? "Tagging…" : "Create"}</button>
+            <button type="button" class="ghost" onclick={() => (tagging = false)} disabled={tagBusy}>Cancel</button>
+          </form>
         {/if}
         <div class="message">{details.commit.message.trim()}</div>
         <div class="dim">
@@ -309,8 +410,67 @@
     border-color: rgba(179, 134, 240, 0.45);
   }
   .ref-tag {
-    background: rgba(227, 179, 65, 0.15);
-    border-color: rgba(227, 179, 65, 0.45);
+    background: #f0a531;
+    border-color: #f0a531;
+    color: #2a1a00;
+    font-weight: 600;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .tags .ref {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tag-x {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    opacity: 0.55;
+    font-size: 12px;
+    line-height: 1;
+  }
+  .tag-x:hover {
+    opacity: 1;
+  }
+  .add-tag {
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px dashed rgba(240, 165, 49, 0.6);
+    background: none;
+    color: #f0a531;
+  }
+  .add-tag:hover {
+    background: rgba(240, 165, 49, 0.12);
+  }
+  .tag-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hash {
+    color: #f0a531;
+    font-weight: 700;
+  }
+  .tag-name {
+    width: 140px;
+  }
+  .tag-msg {
+    flex: 1;
+    min-width: 0;
+  }
+  .tag-form label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    white-space: nowrap;
   }
   .author {
     width: 140px;
