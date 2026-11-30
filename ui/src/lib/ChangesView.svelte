@@ -167,7 +167,11 @@
       }
       d.files.push(r);
     }
-    const filesIn = (d: Dir): Row[] => [...[...d.dirs.values()].flatMap(filesIn), ...d.files];
+    // A folder's files in the order the tree shows them.
+    const filesIn = (d: Dir): Row[] => [
+      ...[...d.dirs.keys()].sort(byName).flatMap((n) => filesIn(d.dirs.get(n)!)),
+      ...[...d.files].sort((a, b) => byName(baseName(a.path), baseName(b.path))),
+    ];
     const out: Item[] = [];
     const walk = (d: Dir, depth: number) => {
       for (const name of [...d.dirs.keys()].sort(byName)) {
@@ -246,6 +250,26 @@
     }
   }
 
+  /** Click on a folder row: selects every file beneath it (Ctrl/Cmd adds or removes them). */
+  function selectDir(ev: MouseEvent, k: ListKey, files: Row[]) {
+    if (suppressClick || !files.length) return;
+    const paths = files.map((r) => r.path);
+    const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+    if (additive && k === selList) {
+      const all = paths.every((p) => selSet.has(p));
+      const drop = new Set(paths);
+      selPaths = all ? selection.filter((p) => !drop.has(p)) : [...new Set([...selection, ...paths])];
+    } else {
+      selList = k;
+      selPaths = paths;
+    }
+    anchor = focusPath = paths[0];
+  }
+
+  function isDirSelected(k: ListKey, files: Row[]) {
+    return selList === k && files.length > 0 && files.every((r) => selSet.has(r.path));
+  }
+
   // A row button acts on the whole selection when its row is part of it.
   function targets(k: ListKey, path: string) {
     return isSelected(k, path) ? selection : [path];
@@ -282,8 +306,11 @@
     return (el?.dataset.list as ListKey | undefined) ?? null;
   }
 
-  function onRowDown(ev: PointerEvent, k: ListKey, row: Row) {
-    if (ev.button !== 0 || ev.shiftKey || ev.ctrlKey || ev.metaKey || row.moving) return;
+  /** Starts a drag from a file row (`rows` is that file) or a folder row (its files). */
+  function onRowDown(ev: PointerEvent, k: ListKey, rows: Row[]) {
+    if (ev.button !== 0 || ev.shiftKey || ev.ctrlKey || ev.metaKey) return;
+    const own = rows.filter((r) => !r.moving).map((r) => r.path);
+    if (!own.length) return;
     if ((ev.target as HTMLElement).closest("button")) return;
     const sx = ev.clientX;
     const sy = ev.clientY;
@@ -291,7 +318,11 @@
     const onMove = (e: PointerEvent) => {
       if (!drag) {
         if (Math.hypot(e.clientX - sx, e.clientY - sy) < 5) return;
-        if (!isSelected(k, row.path)) selectOnly(k, row.path);
+        if (!own.every((p) => isSelected(k, p))) {
+          selList = k;
+          selPaths = own;
+          anchor = focusPath = own[0];
+        }
         const moving = new Set(listOf(k).filter((r) => r.moving).map((r) => r.path));
         drag = { from: k, paths: selection.filter((p) => !moving.has(p)), x: e.clientX, y: e.clientY };
       }
@@ -447,7 +478,7 @@
     class:from-below={r.moving && k === "unstaged"}
     class:from-above={r.moving && k === "staged"}
     style:padding-left={depth === null ? null : `${28 + depth * 14}px`}
-    onpointerdown={(ev) => onRowDown(ev, k, r)}
+    onpointerdown={(ev) => onRowDown(ev, k, [r])}
     onclick={(ev) => select(ev, k, r.path)}
     ondblclick={() => !r.moving && move(k === "unstaged" ? "stage" : "unstage", [r.path])}
   >
@@ -473,9 +504,16 @@
       {#if it.type === "dir"}
         {@const open = !collapsed.has(`${k}:${it.path}`)}
         {@const free = idle(it.files)}
-        <li class="dir" style:padding-left="{10 + it.depth * 14}px" title={it.path}
-          onclick={(ev) => { ev.stopPropagation(); toggleDir(k, it.path); }}>
-          <span class="chev" class:open><Icon name="chevron" size={12} /></span>
+        <li class="dir" class:selected={isDirSelected(k, it.files)} style:padding-left="{10 + it.depth * 14}px"
+          title={it.path}
+          onpointerdown={(ev) => onRowDown(ev, k, it.files)}
+          onclick={(ev) => { ev.stopPropagation(); selectDir(ev, k, it.files); }}
+          ondblclick={() => toggleDir(k, it.path)}>
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <span class="chev" class:open role="button" tabindex="-1" aria-label={open ? "Collapse" : "Expand"}
+            onpointerdown={(ev) => ev.stopPropagation()}
+            ondblclick={(ev) => ev.stopPropagation()}
+            onclick={(ev) => { ev.stopPropagation(); toggleDir(k, it.path); }}><Icon name="chevron" size={12} /></span>
           <span class="folder"><Icon name="folder" size={14} /></span>
           <span class="path">{it.label}</span>
           <span class="dir-count dim">{it.files.length.toLocaleString()}</span>
@@ -693,7 +731,13 @@
     gap: 4px;
   }
   .chev {
-    width: 12px;
+    width: 16px;
+    height: 16px;
+    margin-left: -2px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    cursor: pointer;
     flex: none;
     display: flex;
     color: var(--text-dim);
@@ -702,6 +746,10 @@
   }
   .chev.open {
     transform: none;
+  }
+  .chev:hover {
+    background: var(--border);
+    color: var(--text);
   }
   .folder {
     flex: none;
