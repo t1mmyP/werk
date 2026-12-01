@@ -230,6 +230,8 @@ export interface GraphNode {
   kind: "expression" | "result" | "comment";
   title: string;
   subtitle: string | null;
+  /** Drawn without a header: the operator symbol (`+`, `<`, `AND`), empty for conversions. */
+  compact: string | null;
   x: number;
   y: number;
   width: number | null;
