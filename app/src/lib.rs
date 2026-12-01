@@ -8,6 +8,7 @@ mod home;
 mod new_project;
 mod project;
 mod settings;
+mod terminal;
 mod tracker;
 mod unreal;
 mod updater;
@@ -183,6 +184,36 @@ async fn init_repo(state: State<'_, AppState>, path: String) -> CmdResult<RepoIn
 #[tauri::command]
 async fn repo_info(state: State<'_, AppState>) -> CmdResult<RepoInfo> {
     with_repo(state, |r| r.info()).await
+}
+
+/// Opens the open project's folder in Explorer / Finder / the desktop's file manager.
+#[tauri::command]
+fn show_project_folder(state: State<'_, AppState>) -> CmdResult<()> {
+    let path = current_repo(&state)?;
+    // libgit2 reports the workdir as `D:/x/`; Explorer wants `D:\x`.
+    let path: PathBuf = path.components().collect();
+    #[cfg(target_os = "windows")]
+    let program = "explorer";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let program = "xdg-open";
+    // Explorer exits with 1 even when it opened the window, so only a failed start counts.
+    std::process::Command::new(program).arg(&path).spawn().map_err(err)?;
+    Ok(())
+}
+
+/// Opens the terminal chosen in Settings > General in the open project's folder.
+#[tauri::command]
+async fn show_project_terminal(state: State<'_, AppState>) -> CmdResult<()> {
+    let path: PathBuf = current_repo(&state)?.components().collect();
+    let settings = state.settings.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let terminal = settings.defaults().map_err(err)?.terminal;
+        terminal::open(&terminal, &path)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -615,6 +646,8 @@ pub fn run() {
             open_repo,
             init_repo,
             repo_info,
+            show_project_folder,
+            show_project_terminal,
             status,
             branches,
             log,

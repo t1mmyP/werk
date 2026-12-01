@@ -51,6 +51,16 @@ export interface Defaults {
   defaultAccountId: string | null;
   privateRepos: boolean;
   lastTemplateId: string | null;
+  /** Terminal opened in the project folder (Ctrl+Alt+T). */
+  terminal: TerminalSetting;
+}
+
+export type TerminalKind = "system" | "powerShell" | "cmd" | "gitBash" | "wsl" | "custom";
+
+export interface TerminalSetting {
+  kind: TerminalKind;
+  /** For "custom": command line, `{path}` becomes the quoted project folder. */
+  command: string;
 }
 
 export interface Namespace {

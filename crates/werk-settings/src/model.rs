@@ -121,6 +121,39 @@ pub struct Defaults {
     /// Last template used, preselected next time.
     #[serde(default)]
     pub last_template_id: Option<String>,
+    /// Terminal opened in a project's folder (Ctrl+Alt+T).
+    #[serde(default)]
+    pub terminal: TerminalSetting,
+}
+
+/// Which terminal "Open in terminal" starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalKind {
+    /// The system's terminal: Windows Terminal with its default profile,
+    /// Terminal.app, the desktop's terminal on Linux.
+    #[default]
+    System,
+    /// PowerShell 7 if installed, else Windows PowerShell (Windows).
+    PowerShell,
+    /// Command Prompt (Windows).
+    Cmd,
+    /// Git Bash from Git for Windows (Windows).
+    GitBash,
+    /// The default WSL distribution (Windows).
+    Wsl,
+    /// `command`, run in the project folder.
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalSetting {
+    #[serde(default)]
+    pub kind: TerminalKind,
+    /// For `Custom`: command line; `{path}` is replaced by the quoted project folder.
+    #[serde(default)]
+    pub command: String,
 }
 
 fn default_branch() -> String {
@@ -135,6 +168,7 @@ impl Default for Defaults {
             default_account_id: None,
             private_repos: true,
             last_template_id: None,
+            terminal: TerminalSetting::default(),
         }
     }
 }
