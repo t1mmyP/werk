@@ -1,8 +1,8 @@
 /** Display helpers for values as werk-uasset formats them. */
 
-/** CSS color for values like `(R=1,G=0.5,B=0,A=1)`; linear colors are converted to sRGB. */
+/** CSS color for values like `(R=1,G=0.5,B=0,A=1)` (A optional); linear colors are converted to sRGB. */
 export function swatch(v: string | null): string | null {
-  const m = v?.match(/^(?:Constant )?\(R=([-\d.e]+),G=([-\d.e]+),B=([-\d.e]+),A=([-\d.e]+)\)$/);
+  const m = v?.match(/^(?:Constant )?\(R=([-\d.e]+),G=([-\d.e]+),B=([-\d.e]+)(?:,A=([-\d.e]+))?\)$/);
   if (!m) return null;
   const [r, g, b] = m.slice(1, 4).map(Number);
   // FColor values are bytes (0–255), FLinearColor values linear floats.
