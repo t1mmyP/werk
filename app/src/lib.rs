@@ -314,6 +314,31 @@ async fn discard(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<()
     with_repo(state, move |r| r.discard(&paths)).await
 }
 
+/// Stashes local changes (only `paths` when given) so an operation git refused can run.
+#[tauri::command]
+async fn stash_push(state: State<'_, AppState>, paths: Vec<String>, message: String) -> CmdResult<()> {
+    with_repo(state, move |r| r.cli().stash_push(&message, &paths)).await
+}
+
+#[tauri::command]
+async fn stash_pop(state: State<'_, AppState>) -> CmdResult<String> {
+    with_repo(state, |r| r.cli().stash_pop()).await
+}
+
+/// Aborts the merge, rebase, cherry-pick or revert that is in progress.
+#[tauri::command]
+async fn abort_operation(state: State<'_, AppState>) -> CmdResult<()> {
+    with_repo(state, |r| {
+        let what = match r.info()?.state.as_deref() {
+            Some(s @ ("merge" | "rebase" | "cherry-pick" | "revert")) => s.to_string(),
+            Some("am") => "am".to_string(),
+            _ => return Err(werk_git::Error::Other("no merge or rebase is in progress".into())),
+        };
+        r.cli().abort(&what)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn commit(state: State<'_, AppState>, message: String, amend: bool) -> CmdResult<()> {
     with_repo(state, move |r| r.commit(&message, amend)).await
@@ -368,8 +393,8 @@ async fn fetch(state: State<'_, AppState>) -> CmdResult<String> {
 }
 
 #[tauri::command]
-async fn pull(state: State<'_, AppState>) -> CmdResult<String> {
-    with_repo(state, |r| r.cli().pull()).await
+async fn pull(state: State<'_, AppState>, rebase: Option<bool>) -> CmdResult<String> {
+    with_repo(state, move |r| r.cli().pull(rebase)).await
 }
 
 #[tauri::command]
@@ -662,6 +687,9 @@ pub fn run() {
             stage,
             unstage,
             discard,
+            stash_push,
+            stash_pop,
+            abort_operation,
             commit,
             checkout,
             create_branch,

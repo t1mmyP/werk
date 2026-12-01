@@ -18,7 +18,7 @@
     projectIcon?: string | null;
     branches: BranchInfo[];
     onChanged: () => Promise<void>;
-    onError: (msg: string) => void;
+    onError: (msg: string, retry?: () => Promise<unknown>) => void;
     onManagePrograms: () => void;
   } = $props();
 
@@ -32,7 +32,7 @@
     try {
       await op();
     } catch (e) {
-      onError(errorText(e));
+      onError(errorText(e), () => op());
     }
     await onChanged();
   }

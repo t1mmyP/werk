@@ -21,13 +21,16 @@
   let {
     info,
     status,
+    reveal = null,
     onChanged,
     onError,
   }: {
     info: RepoInfo;
     status: StatusEntry[];
+    /** A file to select and scroll to (e.g. from an error dialog); a new object reveals again. */
+    reveal?: { path: string } | null;
     onChanged: () => Promise<void>;
-    onError: (msg: string) => void;
+    onError: (msg: string, retry?: () => Promise<unknown>) => void;
   } = $props();
 
   type ListKey = "unstaged" | "staged";
@@ -98,7 +101,7 @@
       try {
         await op();
       } catch (e) {
-        onError(errorText(e));
+        onError(errorText(e), op);
       } finally {
         busyCount--;
       }
@@ -298,6 +301,30 @@
     anchor = paths[0] ?? null;
   }
 
+  // Shows `reveal`: selects it in the list that holds it, opens its folders and scrolls to it.
+  $effect(() => {
+    const target = reveal;
+    if (!target) return;
+    untrack(() => {
+      const k: ListKey | null = unstaged.some((r) => r.path === target.path)
+        ? "unstaged"
+        : staged.some((r) => r.path === target.path)
+          ? "staged"
+          : null;
+      if (!k) return;
+      const parts = target.path.split("/").slice(0, -1);
+      const open = new Set(collapsed);
+      parts.forEach((_, i) => open.delete(`${k}:${parts.slice(0, i + 1).join("/")}`));
+      collapsed = open;
+      selectOnly(k, target.path);
+      requestAnimationFrame(() =>
+        document
+          .querySelector(`section[data-list="${k}"] li[data-path="${CSS.escape(target.path)}"]`)
+          ?.scrollIntoView({ block: "center" }),
+      );
+    });
+  });
+
   // ---- Drag and drop (pointer based; the WebView's native DnD is reserved for OS file drops).
   let drag = $state<{ from: ListKey; paths: string[]; x: number; y: number } | null>(null);
   let dropTarget = $state<ListKey | null>(null);
@@ -488,6 +515,7 @@
 
 {#snippet fileRow(k: ListKey, r: Row, depth: number | null)}
   <li
+    data-path={r.path}
     class:selected={isSelected(k, r.path)}
     class:moving={r.moving}
     class:from-below={r.moving && k === "unstaged"}

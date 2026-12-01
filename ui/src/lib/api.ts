@@ -563,6 +563,11 @@ export const api = {
   stage: (paths: string[]) => invoke<void>("stage", { paths }),
   unstage: (paths: string[]) => invoke<void>("unstage", { paths }),
   discard: (paths: string[]) => invoke<void>("discard", { paths }),
+  /** Stashes the changes to `paths` (every file when empty), untracked files included. */
+  stashPush: (paths: string[], message: string) => invoke<void>("stash_push", { paths, message }),
+  stashPop: () => invoke<string>("stash_pop"),
+  /** Aborts the merge / rebase / cherry-pick / revert in progress. */
+  abortOperation: () => invoke<void>("abort_operation"),
   commit: (message: string, amend: boolean) => invoke<void>("commit", { message, amend }),
   checkout: (branch: string, remote: boolean) => invoke<void>("checkout", { branch, remote }),
   createBranch: (name: string, start: string | null, checkout: boolean) =>
@@ -574,7 +579,8 @@ export const api = {
     invoke<void>("create_tag", { name, target, message, push }),
   deleteTag: (name: string, remote: boolean) => invoke<void>("delete_tag", { name, remote }),
   fetch: () => invoke<string>("fetch"),
-  pull: () => invoke<string>("pull"),
+  /** rebase: undefined follows git config, false merges, true rebases. */
+  pull: (rebase?: boolean) => invoke<string>("pull", { rebase: rebase ?? null }),
   push: () => invoke<string>("push"),
 
   listAccounts: () => invoke<Account[]>("list_accounts"),

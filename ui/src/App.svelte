@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
   import {
     api,
@@ -15,6 +16,8 @@
     type TrackerKind,
   } from "./lib/api";
   import ChangesView from "./lib/ChangesView.svelte";
+  import GitErrorDialog, { type ProblemAction } from "./lib/GitErrorDialog.svelte";
+  import { parseGitError, type GitProblem } from "./lib/gitErrors";
   import { cloneApi, onOpenProject, onProjectCloned } from "./lib/cloneApi";
   import HistoryView from "./lib/HistoryView.svelte";
   import HomeView from "./lib/HomeView.svelte";
@@ -52,6 +55,10 @@
   let projectIcon = $state<string | null>(null);
   let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
+  /** A git error the dialog explains; `retry` repeats what failed. */
+  let problem = $state<{ p: GitProblem; retry?: () => Promise<unknown> } | null>(null);
+  /** File the Changes tab should select (set by the error dialog's file links). */
+  let reveal = $state<{ path: string } | null>(null);
   let activity = $state<Activity | null>(null);
   /** Published releases, shown on the tab (null: unknown). */
   let releaseCount = $state<number | null>(null);
@@ -138,9 +145,177 @@
     return !(t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA"));
   }
 
-  function showError(msg: string) {
-    error = msg;
+  /**
+   * Known git errors (files in the way, conflicts, rejected push, …) open a
+   * dialog with fixes; anything else is shown as a toast. `retry` repeats the
+   * failed operation for the dialog's "… & retry" buttons.
+   */
+  function showError(msg: string, retry?: () => Promise<unknown>) {
+    const p = info ? parseGitError(msg) : null;
+    if (p) {
+      error = null;
+      problem = { p, retry };
+    } else {
+      error = msg;
+    }
   }
+
+  // ---- Git error dialog ------------------------------------------------------
+
+  const conflicted = $derived(
+    status.filter((e) => e.staged === "conflicted" || e.unstaged === "conflicted").map((e) => e.path),
+  );
+  /** For conflicts git did not name, the files it still marks as conflicted. */
+  const problemFiles = $derived(
+    !problem
+      ? []
+      : problem.p.files.length || (problem.p.kind !== "conflict" && problem.p.kind !== "unmerged")
+        ? problem.p.files
+        : conflicted,
+  );
+
+  function showFile(path: string) {
+    problem = null;
+    tab = "changes";
+    if (path) reveal = { path };
+  }
+
+  function revealFile(path: string) {
+    if (!info) return;
+    const sep = info.path.includes("\\") ? "\\" : "/";
+    revealItemInDir(`${info.path}${sep}${path.split("/").join(sep)}`).catch((e) => showError(errorText(e)));
+  }
+
+  /** Runs `retry` again; a new failure opens its own dialog. */
+  async function rerun(retry: () => Promise<unknown>) {
+    try {
+      await retry();
+    } catch (e) {
+      showError(errorText(e), retry);
+    }
+    await refresh();
+  }
+
+  /** Stashes `files`, repeats the operation and brings the changes back. */
+  async function stashAndRetry(p: GitProblem, retry: () => Promise<unknown>) {
+    try {
+      await api.stashPush(p.files, `werk: set aside before ${p.command ?? "operation"}`);
+    } catch (e) {
+      return showError(errorText(e));
+    }
+    let failed: unknown = null;
+    try {
+      await retry();
+    } catch (e) {
+      failed = e;
+    }
+    try {
+      await api.stashPop();
+      if (failed) showError(errorText(failed), retry);
+    } catch (e) {
+      // Usually a conflict between the changes and what just came in: git keeps
+      // the stash and the conflicts show up in Changes.
+      showError(errorText(e));
+    }
+    await refresh();
+  }
+
+  async function discardAndRetry(p: GitProblem, retry: () => Promise<unknown>) {
+    const n = p.files.length;
+    const ok = await ask(
+      `Discard your changes to ${n === 1 ? `"${p.files[0]}"` : `${n} files`}` +
+        `${p.untracked.length ? " and delete the untracked ones" : ""}? This cannot be undone.`,
+      { title: "Discard changes", kind: "warning" },
+    );
+    if (!ok) return;
+    try {
+      const untracked = new Set(p.untracked);
+      const tracked = p.files.filter((f) => !untracked.has(f));
+      if (tracked.length) await api.unstage(tracked);
+      await api.discard(p.files);
+    } catch (e) {
+      return showError(errorText(e));
+    }
+    await rerun(retry);
+  }
+
+  async function abortOperation() {
+    try {
+      await api.abortOperation();
+    } catch (e) {
+      showError(errorText(e));
+    }
+    await refresh();
+  }
+
+  const ABORT_LABEL: Record<string, string> = {
+    merge: "Abort merge",
+    rebase: "Abort rebase",
+    "cherry-pick": "Abort cherry-pick",
+    revert: "Abort revert",
+    am: "Abort apply",
+  };
+
+  const problemActions = $derived.by((): ProblemAction[] => {
+    if (!problem) return [];
+    const { p, retry } = problem;
+    const out: ProblemAction[] = [];
+    const abort = info?.state ? ABORT_LABEL[info.state] : undefined;
+    switch (p.kind) {
+      case "local-changes":
+        out.push({ label: "Open Changes", run: () => showFile(p.files[0] ?? "") });
+        if (retry) {
+          out.push({
+            label: "Discard & retry",
+            danger: true,
+            title: "Throw the changes to these files away, then try again",
+            run: () => discardAndRetry(p, retry),
+          });
+          out.push({
+            label: "Stash & retry",
+            primary: true,
+            title: "Set the changes aside, try again, then bring them back",
+            run: () => stashAndRetry(p, retry),
+          });
+        }
+        break;
+      case "conflict":
+      case "unmerged":
+        if (abort) out.push({ label: abort, danger: true, title: "Go back to how things were before", run: abortOperation });
+        out.push({ label: "Resolve in Changes", primary: true, run: () => showFile(problemFiles[0] ?? "") });
+        break;
+      case "push-rejected":
+        out.push({
+          label: "Pull, then push",
+          primary: true,
+          run: async () => {
+            if (await network("Pull", () => api.pull())) await network("Push", api.push);
+          },
+        });
+        break;
+      case "divergent":
+        out.push({ label: "Rebase", title: "git pull --rebase", run: () => network("Pull", () => api.pull(true)) });
+        out.push({ label: "Merge", primary: true, title: "git pull --no-rebase", run: () => network("Pull", () => api.pull(false)) });
+        break;
+      case "auth":
+        out.push({ label: "Accounts", run: () => openSettings("accounts") });
+        out.push({ label: "Project account", run: () => (tab = "settings") });
+        if (retry) out.push({ label: "Try again", primary: true, run: () => rerun(retry) });
+        break;
+      case "locked":
+        if (retry) out.push({ label: "Try again", primary: true, run: () => rerun(retry) });
+        break;
+    }
+    // The dialog closes after its action, unless that action opened a new one.
+    return out.map((a) => ({
+      ...a,
+      run: async () => {
+        const before = problem;
+        await a.run();
+        if (problem === before) problem = null;
+      },
+    }));
+  });
 
   function remember(path: string) {
     recent = dedupe([path, ...recent]).slice(0, 30);
@@ -236,7 +411,8 @@
     if (typeof path === "string") await openPath(path, init);
   }
 
-  async function network(label: string, op: () => Promise<string>) {
+  /** Runs a sync operation with progress in the status bar; true when it worked. */
+  async function network(label: string, op: () => Promise<string>): Promise<boolean> {
     busy = label;
     error = null;
     const run: Activity = { label, state: "running", started: Date.now() };
@@ -248,17 +424,20 @@
     } catch (e) {
       const msg = errorText(e);
       done = { ...run, state: "failed", ended: Date.now(), detail: msg };
-      showError(msg);
+      showError(msg, () => network(label, op));
     }
     activity = done;
     // The result stays a little longer when something went wrong.
     setTimeout(() => activity === done && (activity = null), done.state === "failed" ? 15_000 : 6_000);
     busy = null;
     await refresh();
+    return done.state === "done";
   }
 
   function closeRepo() {
     info = null;
+    problem = null;
+    reveal = null;
     activity = null;
     status = [];
     branches = [];
@@ -342,7 +521,7 @@
         <button
           title={current?.behind ? `Pull ${current.behind} commit(s) into your branch` : "Pull – bring remote commits into your branch"}
           disabled={!!busy || !current?.upstream}
-          onclick={() => network("Pull", api.pull)}
+          onclick={() => network("Pull", () => api.pull())}
         >
           <span class="ico" class:bob-down={busy === "Pull"}><Icon name="pull" size={15} /></span>
           Pull
@@ -377,7 +556,7 @@
         {#if tab === "home"}
           <HomeView {info} onManageAccounts={() => openSettings("accounts")} onOpenTracker={openTracker} onOpenRelease={openRelease} />
         {:else if tab === "changes"}
-          <ChangesView {info} {status} onChanged={refresh} onError={showError} />
+          <ChangesView {info} {status} {reveal} onChanged={refresh} onError={showError} />
         {:else if tab === "history"}
           <HistoryView
             {rows}
@@ -407,6 +586,16 @@
     </div>
 
     <StatusBar {info} {current} account={projectAccount} {activity} onAccount={() => (tab = "settings")} />
+
+    {#if problem}
+      <GitErrorDialog
+        problem={{ ...problem.p, files: problemFiles }}
+        actions={problemActions}
+        onShowFile={showFile}
+        onRevealFile={revealFile}
+        onClose={() => (problem = null)}
+      />
+    {/if}
 
     {#if error}
       <div class="toast error" role="alert">
