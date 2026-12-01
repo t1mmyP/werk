@@ -435,6 +435,7 @@ export const api = {
   initRepo: (path: string) => invoke<RepoInfo>("init_repo", { path }),
   repoInfo: () => invoke<RepoInfo>("repo_info"),
   showProjectFolder: () => invoke<void>("show_project_folder"),
+  showProjectTerminal: () => invoke<void>("show_project_terminal"),
   status: () => invoke<StatusEntry[]>("status"),
   branches: () => invoke<BranchInfo[]>("branches"),
   /** worktree: the working tree has changes; adds a WORKTREE_ID row on top of HEAD. */

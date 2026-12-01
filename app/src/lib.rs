@@ -8,6 +8,7 @@ mod home;
 mod new_project;
 mod project;
 mod settings;
+mod terminal;
 mod tracker;
 mod unreal;
 mod updater;
@@ -200,6 +201,19 @@ fn show_project_folder(state: State<'_, AppState>) -> CmdResult<()> {
     // Explorer exits with 1 even when it opened the window, so only a failed start counts.
     std::process::Command::new(program).arg(&path).spawn().map_err(err)?;
     Ok(())
+}
+
+/// Opens the terminal chosen in Settings > General in the open project's folder.
+#[tauri::command]
+async fn show_project_terminal(state: State<'_, AppState>) -> CmdResult<()> {
+    let path: PathBuf = current_repo(&state)?.components().collect();
+    let settings = state.settings.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let terminal = settings.defaults().map_err(err)?.terminal;
+        terminal::open(&terminal, &path)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -633,6 +647,7 @@ pub fn run() {
             init_repo,
             repo_info,
             show_project_folder,
+            show_project_terminal,
             status,
             branches,
             log,

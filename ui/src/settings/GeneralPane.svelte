@@ -2,7 +2,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
   import { api, errorText, type Account, type AppSettings, type Environment } from "../lib/api";
-  import { announceSettingsChanged, onSettingsChanged, settingsApi, type Defaults } from "../lib/settingsApi";
+  import { announceSettingsChanged, onSettingsChanged, settingsApi, type Defaults, type TerminalKind } from "../lib/settingsApi";
 
   let defaults = $state<Defaults | null>(null);
   let accounts = $state<Account[]>([]);
@@ -10,6 +10,27 @@
   let env = $state<Environment | null>(null);
   let message = $state<{ ok: boolean; text: string } | null>(null);
   let busy = $state(false);
+
+  const isWindows = navigator.userAgent.includes("Windows");
+  const isMac = navigator.userAgent.includes("Mac");
+  const terminalOptions: { kind: TerminalKind; label: string }[] = isWindows
+    ? [
+        { kind: "system", label: "Windows Terminal (default profile)" },
+        { kind: "powerShell", label: "PowerShell" },
+        { kind: "cmd", label: "Command Prompt" },
+        { kind: "gitBash", label: "Git Bash" },
+        { kind: "wsl", label: "WSL" },
+        { kind: "custom", label: "Custom command…" },
+      ]
+    : [
+        { kind: "system", label: isMac ? "Terminal" : "System terminal" },
+        { kind: "custom", label: "Custom command…" },
+      ];
+  const customPlaceholder = isWindows
+    ? 'e.g. wt -p "Ubuntu" -d {path}'
+    : isMac
+      ? "e.g. open -a iTerm {path}"
+      : "e.g. alacritty --working-directory {path}";
 
   onMount(() => {
     load();
@@ -57,7 +78,7 @@
 <div class="pane-body">
   <div class="inner">
     <h2>General</h2>
-    <p class="lead dim">Defaults for new projects. Each project can still be set up differently in the New project dialog.</p>
+    <p class="lead dim">Defaults for new projects and how werk. opens a project's folder.</p>
 
     {#if defaults}
       <div class="section">
@@ -85,6 +106,24 @@
         <label class="check">
           <input type="checkbox" bind:checked={defaults.privateRepos} /> Create hosted repositories as private
         </label>
+      </div>
+
+      <div class="section">
+        <h3>Terminal</h3>
+        <p class="hint dim">Ctrl+Alt+T opens this terminal in the open project's folder.</p>
+        <label class="field">Open with
+          <select bind:value={defaults.terminal.kind}>
+            {#each terminalOptions as o (o.kind)}
+              <option value={o.kind}>{o.label}</option>
+            {/each}
+          </select>
+        </label>
+        {#if defaults.terminal.kind === "custom"}
+          <label class="field">Command
+            <input bind:value={defaults.terminal.command} placeholder={customPlaceholder} />
+          </label>
+          <p class="hint dim">Runs in the project folder. <code>{"{path}"}</code> is replaced by the quoted folder path.</p>
+        {/if}
       </div>
 
       <div class="section">

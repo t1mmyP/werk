@@ -101,10 +101,14 @@
       if (e.key === "F5") {
         e.preventDefault();
         if (info) refresh();
-      } else if (e.code === "KeyO" && !e.shiftKey && info && isOpenFolderChord(e)) {
+      } else if (e.code === "KeyO" && !e.shiftKey && info && isCtrlAltChord(e)) {
         // Ctrl+Alt+O (Cmd+Alt+O on macOS) opens the project folder in Explorer / Finder.
         e.preventDefault();
         api.showProjectFolder().catch((err) => showError(errorText(err)));
+      } else if (e.code === "KeyT" && !e.shiftKey && info && isCtrlAltChord(e)) {
+        // Ctrl+Alt+T (Cmd+Alt+T on macOS) opens a terminal in the project folder.
+        e.preventDefault();
+        api.showProjectTerminal().catch((err) => showError(errorText(err)));
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -127,7 +131,7 @@
    * reports Ctrl+Alt as AltGraph with ctrlKey/altKey false. In a text field that
    * chord types a character (ó, ö, …), so it is left alone there.
    */
-  function isOpenFolderChord(e: KeyboardEvent): boolean {
+  function isCtrlAltChord(e: KeyboardEvent): boolean {
     if (e.altKey && (e.ctrlKey || e.metaKey)) return true;
     if (!e.getModifierState("AltGraph")) return false;
     const t = e.target as HTMLElement | null;
