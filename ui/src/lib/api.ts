@@ -133,6 +133,106 @@ export type AssetSource =
   | { kind: "working"; path: string; source: "head" | "index" | "workdir" }
   | { kind: "commit"; id: string; path: string };
 
+// ---- TouchDesigner (.toe / .tox), read by werk-toe
+
+export type ToeStatus = "added" | "removed" | "changed";
+
+/** Tile in network units; y points up and (x, y) is the lower left corner. */
+export interface ToeRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ToeParam {
+  name: string;
+  value: string;
+  expr: string | null;
+  /** Evaluates the expression rather than the constant. */
+  expressionMode: boolean;
+}
+
+export interface ToeParamChange {
+  name: string;
+  before: ToeParam | null;
+  after: ToeParam | null;
+  changed: boolean;
+}
+
+export interface ToeDiffLine {
+  /** " ", "+", "-", or "…" for skipped unchanged lines. */
+  origin: string;
+  text: string;
+  oldNo: number | null;
+  newNo: number | null;
+}
+
+export interface ToeDataChange {
+  /** File kind: "text", "table", "cparm", "panel", "chop", … */
+  kind: string;
+  /** Written by the user (DAT contents, custom parameters) rather than runtime state. */
+  content: boolean;
+  status: ToeStatus | null;
+  text: string | null;
+  truncated: boolean;
+  lines: ToeDiffLine[];
+}
+
+export interface ToeNode {
+  name: string;
+  path: string;
+  /** TOP, CHOP, SOP, DAT, MAT, COMP, POP */
+  family: string;
+  opType: string;
+  tile: ToeRect;
+  oldTile: ToeRect | null;
+  color: [number, number, number] | null;
+  flags: string[];
+  viewer: boolean;
+  /** Operator this one is docked to. */
+  dock: string | null;
+  status: ToeStatus | null;
+  moved: boolean;
+  props: { name: string; before: string | null; after: string | null }[];
+  params: ToeParamChange[];
+  data: ToeDataChange[];
+  innerChanges: number;
+}
+
+export interface ToeLink {
+  from: string;
+  /** `out1` when the wire leaves a COMP through one of its out operators. */
+  fromOutput: string | null;
+  to: string;
+  index: number;
+  comp: boolean;
+  external: boolean;
+  status: ToeStatus | null;
+}
+
+export interface ToeNetwork {
+  /** COMP path; "" is the root. */
+  path: string;
+  status: ToeStatus | null;
+  nodes: ToeNode[];
+  links: ToeLink[];
+  changes: number;
+  totalChanges: number;
+}
+
+export interface ToeSide {
+  build: string | null;
+  operators: number;
+  error: string | null;
+}
+
+export interface ToeCompare {
+  before: ToeSide | null;
+  after: ToeSide | null;
+  diff: { networks: ToeNetwork[]; settings: ToeDataChange[] } | null;
+}
+
 export interface AssetObject {
   /** Path below the package, e.g. `BP_Door:EventGraph.K2Node_CallFunction_3`. */
   path: string;
@@ -455,6 +555,9 @@ export const api = {
   /** Reads up to two versions of an Unreal asset; a null side did not exist. */
   unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
     invoke<AssetCompare>("unreal_asset", { before, after }),
+  /** Reads up to two versions of a TouchDesigner .toe/.tox; a null side did not exist. */
+  touchdesignerFile: (before: AssetSource | null, after: AssetSource | null) =>
+    invoke<ToeCompare>("touchdesigner_file", { before, after }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),

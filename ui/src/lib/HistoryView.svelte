@@ -25,6 +25,7 @@
   import FileTree from "./FileTree.svelte";
   import { previewKind } from "./preview/kinds";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import ToeView from "./touchdesigner/ToeView.svelte";
   import Icon from "./Icon.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
 
@@ -263,9 +264,9 @@
     }
   }
 
-  /** The selected changed file, when it is an Unreal asset (shown instead of the diff). */
+  /** The selected changed file, when it is an Unreal asset or TouchDesigner file (shown instead of the diff). */
   const unrealFile = $derived(
-    selectedFile && previewKind(selectedFile) === "unreal"
+    selectedFile && (previewKind(selectedFile) === "unreal" || previewKind(selectedFile) === "touchdesigner")
       ? (details?.files.find((f) => f.path === selectedFile) ?? null)
       : null,
   );
@@ -583,7 +584,15 @@
         </div>
         <div class="diff-pane">
           {#if mode === "changes"}
-            {#if details && unrealFile && selectedId}
+            {#if details && unrealFile && selectedId && previewKind(unrealFile.path) === "touchdesigner"}
+              <ToeView
+                path={unrealFile.path}
+                oldPath={unrealFile.oldPath}
+                kind={unrealFile.kind}
+                before={unrealFile.kind === "added" ? null : { kind: "commit", id: `${selectedId}^`, path: unrealFile.oldPath ?? unrealFile.path }}
+                after={unrealFile.kind === "deleted" ? null : { kind: "commit", id: selectedId, path: unrealFile.path }}
+              />
+            {:else if details && unrealFile && selectedId}
               <UnrealAssetView
                 path={unrealFile.path}
                 oldPath={unrealFile.oldPath}

@@ -10,6 +10,7 @@ mod project;
 mod settings;
 mod terminal;
 mod tracker;
+mod touchdesigner;
 mod unreal;
 mod updater;
 
@@ -682,6 +683,7 @@ pub fn run() {
             project_settings,
             save_project_settings,
             unreal::unreal_asset,
+            touchdesigner::touchdesigner_file,
             home::project_readme,
             home::readme_image,
             home::repo_stats,

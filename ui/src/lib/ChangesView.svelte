@@ -14,6 +14,7 @@
   import Icon from "./Icon.svelte";
   import ImageCompare, { type Side } from "./preview/ImageCompare.svelte";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import ToeView from "./touchdesigner/ToeView.svelte";
   import type { AssetSource } from "./api";
   import { hasTextSource, previewKind } from "./preview/kinds";
 
@@ -415,10 +416,10 @@
     return { row: r, before, after };
   });
 
-  /** Unreal assets: before/after read and compared by the backend. */
+  /** Unreal assets and TouchDesigner files: before/after read and compared by the backend. */
   const unrealCompare = $derived.by(() => {
     const r = shownRow;
-    if (!r || previewKind(r.path) !== "unreal") return null;
+    if (!r || (previewKind(r.path) !== "unreal" && previewKind(r.path) !== "touchdesigner")) return null;
     const isStaged = selList === "staged";
     const src = (path: string, source: "head" | "index" | "workdir"): AssetSource => ({ kind: "working", path, source });
     const isNew = r.kind === "added" || r.kind === "untracked";
@@ -630,7 +631,16 @@
   </div>
 
   <div class="diff-pane">
-    {#if unrealCompare}
+    {#if unrealCompare && previewKind(unrealCompare.row.path) === "touchdesigner"}
+      <ToeView
+        path={unrealCompare.row.path}
+        oldPath={unrealCompare.row.oldPath}
+        kind={unrealCompare.row.kind}
+        before={unrealCompare.before}
+        after={unrealCompare.after}
+        reloadKey={status}
+      />
+    {:else if unrealCompare}
       <UnrealAssetView
         path={unrealCompare.row.path}
         oldPath={unrealCompare.row.oldPath}
