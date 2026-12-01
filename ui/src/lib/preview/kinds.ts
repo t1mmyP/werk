@@ -1,11 +1,13 @@
 /** Which kind of visual preview a file gets, decided by its extension. */
-export type PreviewKind = "image" | "tga" | "model" | "unreal";
+export type PreviewKind = "image" | "tga" | "model" | "unreal" | "touchdesigner";
 
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"]);
 export const MODEL_EXTS = ["glb", "gltf", "obj", "fbx", "stl", "ply", "dae", "3mf"] as const;
 const MODEL = new Set<string>(MODEL_EXTS);
 /** Unreal Engine packages, read by werk-uasset in the backend. */
 const UNREAL = new Set(["uasset", "umap"]);
+/** TouchDesigner projects and components, unpacked with toeexpand in the backend. */
+const TOUCHDESIGNER = new Set(["toe", "tox"]);
 /** Text formats whose source is still worth reading next to the preview. */
 const TEXTUAL = new Set(["svg", "gltf", "obj", "dae", "ply"]);
 
@@ -21,6 +23,7 @@ export function previewKind(path: string): PreviewKind | null {
   if (ext === "tga") return "tga";
   if (MODEL.has(ext)) return "model";
   if (UNREAL.has(ext)) return "unreal";
+  if (TOUCHDESIGNER.has(ext)) return "touchdesigner";
   return null;
 }
 

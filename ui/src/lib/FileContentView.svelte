@@ -5,6 +5,7 @@
   import ImagePreview from "./preview/ImagePreview.svelte";
   import ModelPreview from "./preview/ModelPreview.svelte";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import ToeView from "./touchdesigner/ToeView.svelte";
 
   let {
     file,
@@ -30,8 +31,8 @@
     const k = kind;
     bytes = null;
     bytesError = null;
-    // Unreal assets are read in the backend, not from raw bytes.
-    if (!id || !f || !k || k === "unreal") return;
+    // Unreal assets and TouchDesigner files are read in the backend, not from raw bytes.
+    if (!id || !f || !k || k === "unreal" || k === "touchdesigner") return;
     let stale = false;
     bytesLoading = true;
     api
@@ -74,6 +75,10 @@
     {#if previewing && kind === "unreal"}
       <div class="unreal">
         <UnrealAssetView path={file.path} before={null} after={{ kind: "commit", id: commitId!, path: file.path }} />
+      </div>
+    {:else if previewing && kind === "touchdesigner"}
+      <div class="unreal">
+        <ToeView path={file.path} before={null} after={{ kind: "commit", id: commitId!, path: file.path }} />
       </div>
     {:else if previewing}
       {#if bytesError}
@@ -145,7 +150,8 @@
     min-height: 0;
   }
   /* The viewer's own header repeats the path shown above. */
-  .unreal :global(.asset > .header) {
+  .unreal :global(.asset > .header),
+  .unreal :global(.toe > .header) {
     display: none;
   }
   .note {

@@ -8,6 +8,7 @@
     entryOf,
     errorText,
     type Account,
+    type EditorInfo,
     type EngineKind,
     type ProjectMeta,
     type ProjectMetaView,
@@ -15,7 +16,9 @@
     type ProjectSettingsView,
     type RepoInfo,
   } from "./api";
+  import EditorPicker from "./EditorPicker.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
+  import { settingsApi } from "./settingsApi";
 
   let {
     info,
@@ -25,8 +28,17 @@
 
   let view = $state<ProjectSettingsView | null>(null);
   let accounts = $state<Account[]>([]);
-  let form = $state<ProjectSettings>({ accountId: null, authorName: null, authorEmail: null, displayName: null });
+  let form = $state<ProjectSettings>({
+    accountId: null,
+    authorName: null,
+    authorEmail: null,
+    displayName: null,
+    editor: null,
+  });
   let metaView = $state<ProjectMetaView | null>(null);
+  let editors = $state<EditorInfo[]>([]);
+  let defaultEditor = $state<string | null>(null);
+  let editorsLoaded = $state(false);
   let meta = $state<ProjectMeta | null>(null);
   let busy = $state(false);
   let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -35,16 +47,28 @@
 
   async function load() {
     try {
+      // Editors load on their own so a slow lookup never holds up the form.
+      loadEditors();
       [view, accounts, metaView] = await Promise.all([
         api.projectSettings(),
         api.listAccounts(),
         api.projectMeta(),
       ]);
-      form = { ...view.settings };
+      form = { editor: null, ...view.settings };
       meta = metaView.meta ? structuredClone($state.snapshot(metaView.meta)) : null;
     } catch (e) {
       message = { ok: false, text: errorText(e) };
     }
+  }
+
+  async function loadEditors() {
+    const [list, defaults] = await Promise.all([
+      api.listEditors().catch(() => [] as EditorInfo[]),
+      settingsApi.defaults().catch(() => null),
+    ]);
+    editors = list;
+    defaultEditor = defaults?.editor ?? null;
+    editorsLoaded = true;
   }
 
   const selected = $derived(accounts.find((a) => a.id === form.accountId) ?? null);
@@ -74,6 +98,9 @@
   }
 
   const providerLabel = (a: Account) => entryOf(a).label;
+
+  /** What "Use default" resolves to: the global choice if installed, else the first editor. */
+  const defaultEditorInfo = $derived(editors.find((e) => e.id === defaultEditor) ?? editors[0] ?? null);
 
   const kinds = Object.keys(ENGINE_LABEL) as EngineKind[];
   const detected = $derived(metaView?.detected ?? null);
@@ -181,6 +208,20 @@
       <p class="dim small">
         Currently resolved by git: {view.effectiveName ?? "—"} &lt;{view.effectiveEmail ?? "—"}&gt;
       </p>
+    </section>
+
+    <section>
+      <h3>Text editor</h3>
+      <p class="dim small">
+        Used by "Open in text editor" (Ctrl+Alt+E, or click the project name in the sidebar). Only saved on this
+        computer.
+      </p>
+      <EditorPicker {editors} bind:value={form.editor} defaultLabel="Use default" defaultEditor={defaultEditorInfo} />
+      {#if !editorsLoaded}
+        <p class="dim small">Looking for installed editors…</p>
+      {:else if !editors.length}
+        <p class="dim small">No editor found on this computer.</p>
+      {/if}
     </section>
 
     <section>

@@ -58,7 +58,7 @@
   type Widget =
     | { t: "bool"; on: boolean; w: number }
     | { t: "color"; color: string; w: number }
-    | { t: "fields"; fields: Field[]; w: number }
+    | { t: "fields"; fields: Field[]; w: number; color?: string }
     | { t: "text"; text: string; drop: boolean; w: number };
 
   /** `1.500000` → `1.5`, `2.000000` → `2.0`; other text unchanged. */
@@ -76,11 +76,18 @@
     const v = p.value;
     if (v == null || v === "") return null;
     const [cat, sub] = (p.kind ?? "").split(":");
-    if (cat === "bool") return { t: "bool", on: v.toLowerCase() === "true", w: 16 };
+    // Material pins have no kind; their static bools come as `true` / `false`.
+    if (cat === "bool" || (p.kind == null && /^(true|false)$/i.test(v)))
+      return { t: "bool", on: v.toLowerCase() === "true", w: 16 };
     const color = swatch(v);
-    if (color) return { t: "color", color, w: 34 };
     // Vectors and rotators: `1,2,3` or `(X=1,Y=2,Z=3)`.
     const keyed = [...v.matchAll(/([A-Za-z]+)=(-?[\d.e+-]+)/g)];
+    // Material constants (no pin kind) show their numbers next to the color.
+    if (color && p.kind == null && keyed.length === v.split(",").length) {
+      const fields = keyed.map(([, k, n]) => field(k, num(n)));
+      return { t: "fields", fields, color, w: 20 + fields.reduce((s, f) => s + f.w, 0) + (fields.length - 1) * 4 };
+    }
+    if (color) return { t: "color", color, w: 34 };
     const plain = v.split(",").map((s) => s.trim());
     let fields: Field[] | null = null;
     if (keyed.length >= 2 && keyed.length <= 4 && keyed.length === v.split(",").length) {
@@ -140,7 +147,7 @@
     if (style === "comment") return { ...base, w: n.width ?? 400, h: n.height ?? 100, top: 0 };
     if (style === "knot") return { ...base, w: 26, h: 18, top: 0 };
     const rows = (ps: GraphPin[], input: boolean) =>
-      ps.map((pin) => ({ pin, label: style === "node" ? pin.name : "", v: input ? widget(pin) : null }));
+      ps.map((pin) => ({ pin, label: style === "node" ? pin.name : "", v: widget(pin) }));
     const ins = rows(n.inputs, true);
     const outs = rows(n.outputs, false);
     const inW = Math.max(0, ...ins.map(rowWidth));
@@ -432,8 +439,10 @@
     <rect x={x} y={y - 8} width={v.w} height="16" rx="2" class="field" />
     <rect x={x + 2} y={y - 6} width={v.w - 4} height="12" rx="1" fill={v.color} />
   {:else if v.t === "fields"}
+    {@const x0 = v.color ? x + 20 : x}
+    {#if v.color}<rect x={x} y={y - 8} width="16" height="16" rx="2" fill={v.color} class="sw" />{/if}
     {#each v.fields as f, i (i)}
-      {@const fx = x + v.fields.slice(0, i).reduce((s, g) => s + g.w + 4, 0)}
+      {@const fx = x0 + v.fields.slice(0, i).reduce((s, g) => s + g.w + 4, 0)}
       {@const lw = f.label ? tw(f.label, F_LABEL) + 4 : 0}
       {#if f.label}<text x={fx} y={y + 4} class="axis axis-{f.label}">{f.label}</text>{/if}
       <rect x={fx + lw} y={y - 9} width={f.w - lw} height="18" rx="3" class="field" />
@@ -568,6 +577,9 @@
                 {#if on}<line x1={b.x + b.w - PIN} x2={b.x + b.w} y1={y} y2={y} class="stub" style="--wire: {pinColor(r.pin.kind)}" />{/if}
                 {@render pin(b.x + b.w - PIN, y, r.pin.kind, on)}
                 {#if r.label}<text x={b.x + b.w - 2 * PIN - 2} y={y + 4} class="pin-label" text-anchor="end">{r.label}</text>{/if}
+                {#if r.v}
+                  {@render value(b.x + b.w - 2 * PIN - 2 - (r.label ? tw(r.label, F_LABEL) + 6 : 0) - r.v.w, y, r.v)}
+                {/if}
               {/each}
             {/if}
             {#if n.comment}

@@ -4,12 +4,15 @@
 //! (large status scans, network fetches) never freeze the window.
 
 mod clone;
+mod editor;
 mod home;
 mod new_project;
+mod onboarding;
 mod project;
 mod settings;
 mod terminal;
 mod tracker;
+mod touchdesigner;
 mod unreal;
 mod updater;
 
@@ -216,6 +219,58 @@ async fn show_project_terminal(state: State<'_, AppState>) -> CmdResult<()> {
     .map_err(err)?
 }
 
+/// Editors installed on this machine (Settings > General, Project settings).
+#[tauri::command]
+async fn list_editors() -> CmdResult<Vec<editor::EditorInfo>> {
+    blocking(|| Ok(editor::detect())).await
+}
+
+/// Icons of the installed editors (editor id → PNG data URL). Separate from
+/// [`list_editors`] because reading them is slower; the UI shows names first.
+#[tauri::command]
+async fn editor_icons() -> CmdResult<std::collections::HashMap<String, String>> {
+    blocking(|| {
+        Ok(editor::with_icons(editor::detect()).into_iter().filter_map(|e| Some((e.id, e.icon?))).collect())
+    })
+    .await
+}
+
+/// The editor "Open in text editor" uses for the open project, `None` if none is installed.
+#[tauri::command]
+async fn project_editor(state: State<'_, AppState>) -> CmdResult<Option<editor::EditorInfo>> {
+    let path: PathBuf = current_repo(&state)?.components().collect();
+    let store = state.store.clone();
+    let settings = state.settings.clone();
+    blocking(move || resolve_editor(&store, &settings, &path)).await
+}
+
+/// Opens the open project's folder in its editor (Ctrl+Alt+E).
+#[tauri::command]
+async fn show_project_editor(state: State<'_, AppState>) -> CmdResult<()> {
+    let path: PathBuf = current_repo(&state)?.components().collect();
+    let store = state.store.clone();
+    let settings = state.settings.clone();
+    blocking(move || {
+        let found = resolve_editor(&store, &settings, &path)?.ok_or_else(|| {
+            "No text editor found. Install one (e.g. Visual Studio Code or Rider), then pick it in Settings > General."
+                .to_string()
+        })?;
+        editor::open(&found, &path)
+    })
+    .await
+}
+
+fn resolve_editor(
+    store: &Store,
+    settings: &werk_settings::SettingsStore,
+    path: &Path,
+) -> CmdResult<Option<editor::EditorInfo>> {
+    let repo = Repo::open(path).map_err(err)?;
+    let project = store.project(repo.workdir()).map_err(err)?.editor;
+    let default = settings.defaults().map_err(err)?.editor;
+    Ok(editor::resolve(&editor::detect(), project.as_deref(), default.as_deref()))
+}
+
 #[tauri::command]
 async fn status(state: State<'_, AppState>) -> CmdResult<Vec<StatusEntry>> {
     with_repo(state, |r| r.status()).await
@@ -313,6 +368,31 @@ async fn discard(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<()
     with_repo(state, move |r| r.discard(&paths)).await
 }
 
+/// Stashes local changes (only `paths` when given) so an operation git refused can run.
+#[tauri::command]
+async fn stash_push(state: State<'_, AppState>, paths: Vec<String>, message: String) -> CmdResult<()> {
+    with_repo(state, move |r| r.cli().stash_push(&message, &paths)).await
+}
+
+#[tauri::command]
+async fn stash_pop(state: State<'_, AppState>) -> CmdResult<String> {
+    with_repo(state, |r| r.cli().stash_pop()).await
+}
+
+/// Aborts the merge, rebase, cherry-pick or revert that is in progress.
+#[tauri::command]
+async fn abort_operation(state: State<'_, AppState>) -> CmdResult<()> {
+    with_repo(state, |r| {
+        let what = match r.info()?.state.as_deref() {
+            Some(s @ ("merge" | "rebase" | "cherry-pick" | "revert")) => s.to_string(),
+            Some("am") => "am".to_string(),
+            _ => return Err(werk_git::Error::Other("no merge or rebase is in progress".into())),
+        };
+        r.cli().abort(&what)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn commit(state: State<'_, AppState>, message: String, amend: bool) -> CmdResult<()> {
     with_repo(state, move |r| r.commit(&message, amend)).await
@@ -367,8 +447,8 @@ async fn fetch(state: State<'_, AppState>) -> CmdResult<String> {
 }
 
 #[tauri::command]
-async fn pull(state: State<'_, AppState>) -> CmdResult<String> {
-    with_repo(state, |r| r.cli().pull()).await
+async fn pull(state: State<'_, AppState>, rebase: Option<bool>) -> CmdResult<String> {
+    with_repo(state, move |r| r.cli().pull(rebase)).await
 }
 
 #[tauri::command]
@@ -600,6 +680,7 @@ async fn save_project_settings(
             author_name: clean(settings.author_name),
             author_email: clean(settings.author_email),
             display_name: clean(settings.display_name),
+            editor: clean(settings.editor),
         };
         let account = match &settings.account_id {
             Some(id) => Some(store.account(id).map_err(err)?),
@@ -648,6 +729,10 @@ pub fn run() {
             repo_info,
             show_project_folder,
             show_project_terminal,
+            show_project_editor,
+            project_editor,
+            list_editors,
+            editor_icons,
             status,
             branches,
             log,
@@ -661,6 +746,9 @@ pub fn run() {
             stage,
             unstage,
             discard,
+            stash_push,
+            stash_pop,
+            abort_operation,
             commit,
             checkout,
             create_branch,
@@ -682,6 +770,7 @@ pub fn run() {
             project_settings,
             save_project_settings,
             unreal::unreal_asset,
+            touchdesigner::touchdesigner_file,
             home::project_readme,
             home::readme_image,
             home::repo_stats,
@@ -728,6 +817,7 @@ pub fn run() {
             new_project::create_project,
             new_project::engine_presets,
             new_project::engine_preset_thumbnail,
+            onboarding::scan_git_repos,
             clone::open_clone_window,
             clone::account_repos,
             clone::clone_folder_name,

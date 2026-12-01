@@ -1,15 +1,21 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
-  import { api, errorText, type Account, type AppSettings, type Environment } from "../lib/api";
-  import { announceSettingsChanged, onSettingsChanged, settingsApi, type Defaults, type TerminalKind } from "../lib/settingsApi";
+  import { api, errorText, type Account, type AppSettings, type EditorInfo, type Environment } from "../lib/api";
+  import EditorPicker from "../lib/EditorPicker.svelte";
+  import { announceSettingsChanged, onSettingsChanged, settingsApi, showFirstBoot, type Defaults, type TerminalKind } from "../lib/settingsApi";
 
   let defaults = $state<Defaults | null>(null);
   let accounts = $state<Account[]>([]);
   let app = $state<AppSettings>({ githubClientId: null });
   let env = $state<Environment | null>(null);
+  let editors = $state<EditorInfo[] | null>(null);
   let message = $state<{ ok: boolean; text: string } | null>(null);
   let busy = $state(false);
+
+  // Kept in localStorage (shared with the main window); see ChangesView's discard.
+  const SKIP_DISCARD_CONFIRM_KEY = "werk.discard.skipConfirm";
+  let askDiscard = $state(localStorage.getItem(SKIP_DISCARD_CONFIRM_KEY) !== "1");
 
   const isWindows = navigator.userAgent.includes("Windows");
   const isMac = navigator.userAgent.includes("Mac");
@@ -35,8 +41,15 @@
   onMount(() => {
     load();
     api.environment().then((e) => (env = e));
+    api.listEditors().then((e) => (editors = e), () => (editors = []));
+    // "Don't ask again" ticked in the main window while this pane is open.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SKIP_DISCARD_CONFIRM_KEY) askDiscard = e.newValue !== "1";
+    };
+    window.addEventListener("storage", onStorage);
     const un = onSettingsChanged((w) => w === "accounts" && api.listAccounts().then((a) => (accounts = a)));
     return () => {
+      window.removeEventListener("storage", onStorage);
       un.then((f) => f());
     };
   });
@@ -64,6 +77,8 @@
     try {
       await settingsApi.saveDefaults($state.snapshot(defaults));
       await api.saveAppSettings({ githubClientId: app.githubClientId?.trim() || null });
+      if (askDiscard) localStorage.removeItem(SKIP_DISCARD_CONFIRM_KEY);
+      else localStorage.setItem(SKIP_DISCARD_CONFIRM_KEY, "1");
       await announceSettingsChanged("general");
       message = { ok: true, text: "Saved" };
       await load();
@@ -127,6 +142,27 @@
       </div>
 
       <div class="section">
+        <h3>Text editor</h3>
+        <p class="hint dim">
+          Ctrl+Alt+E opens the project folder in this editor. A project can pick its own in Project settings.
+        </p>
+        {#if editors}
+          <EditorPicker {editors} bind:value={defaults.editor} defaultLabel="Automatic" defaultEditor={editors[0] ?? null} />
+        {/if}
+        {#if editors && !editors.length}
+          <p class="hint dim">No editor found. werk. looks for VS Code, Cursor, Zed, Rider, Visual Studio, Sublime Text and more.</p>
+        {/if}
+      </div>
+
+      <div class="section">
+        <h3>Confirmations</h3>
+        <label class="check">
+          <input type="checkbox" bind:checked={askDiscard} /> Ask before discarding changes
+        </label>
+        <p class="hint dim">Turned off by "Don't ask again" in the discard dialog.</p>
+      </div>
+
+      <div class="section">
         <h3>GitHub sign-in</h3>
         <p class="hint dim">
           "Sign in with browser" needs the Client ID of a GitHub OAuth App with Device Flow enabled. Leave it empty
@@ -143,6 +179,14 @@
       </div>
     {/if}
     {#if message}<div class="msg" class:ok={message.ok}>{message.text}</div>{/if}
+
+    {#if env?.channel === "dev"}
+      <div class="section">
+        <h3>Developer</h3>
+        <p class="hint dim">Only in DEV builds. Shows the first-boot setup in the main window again.</p>
+        <button onclick={() => showFirstBoot()}>Show first-boot screen</button>
+      </div>
+    {/if}
 
     <div class="section env">
       <h3>Environment</h3>

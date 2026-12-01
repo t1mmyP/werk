@@ -308,6 +308,18 @@ pub(crate) fn material_graph(asset_class: Option<&str>, asset_name: Option<&str>
                 }
             }
         }
+        let inputs = names
+            .into_iter()
+            .map(|name| {
+                let value = input_constant(cls, props, &name);
+                Pin { value, ..Pin::plain(name.clone(), name) }
+            })
+            .collect();
+        let mut outputs: Vec<Pin> =
+            known_outputs(cls).iter().enumerate().map(|(i, s)| Pin::plain(i.to_string(), *s)).collect();
+        if let (Some(first), Some(v)) = (outputs.first_mut(), constant_value(cls, props)) {
+            first.value = Some(v);
+        }
         graph.nodes.push(Node {
             id,
             path: o.path.clone(),
@@ -321,8 +333,8 @@ pub(crate) fn material_graph(asset_class: Option<&str>, asset_name: Option<&str>
             width: None,
             height: None,
             color: None,
-            inputs: names.into_iter().map(|name| Pin::plain(name.clone(), name)).collect(),
-            outputs: known_outputs(cls).iter().enumerate().map(|(i, s)| Pin::plain(i.to_string(), *s)).collect(),
+            inputs,
+            outputs,
             comment: None,
         });
     }
@@ -417,20 +429,17 @@ fn add_result_pin(graph: &mut Graph, inputs: &mut Vec<Pin>, name: &str, input: &
 /// Title and subtitle of an expression node, roughly as the editor shows them.
 fn describe(cls: &str, props: &[Property]) -> (String, Option<String>) {
     if let Some(name) = prop_str(props, "ParameterName") {
+        let kind = words(cls);
+        // Values of these show on the output pin (`constant_value`).
+        if constant_value(cls, props).is_some() {
+            return (name, Some(kind));
+        }
         let value = prop_str(props, "DefaultValue")
             .or_else(|| prop_str(props, "Texture").map(|t| short_asset(&t)));
-        let kind = words(cls);
         return (name, Some(value.map_or(kind.clone(), |v| format!("{kind} · {v}"))));
     }
     let title = words(cls);
     let subtitle = match cls {
-        "Constant" => prop_str(props, "R").or(Some("0".into())),
-        "Constant2Vector" => Some(format!(
-            "({}, {})",
-            prop_str(props, "R").unwrap_or("0".into()),
-            prop_str(props, "G").unwrap_or("0".into())
-        )),
-        "Constant3Vector" | "Constant4Vector" => prop_str(props, "Constant"),
         "TextureSample" | "TextureObject" => prop_str(props, "Texture").map(|t| short_asset(&t)),
         "MaterialFunctionCall" => {
             return (
@@ -438,19 +447,75 @@ fn describe(cls: &str, props: &[Property]) -> (String, Option<String>) {
                 Some("Function".into()),
             )
         }
-        "Multiply" | "Add" | "Subtract" | "Divide" => {
-            let a = prop_str(props, "ConstA");
-            let b = prop_str(props, "ConstB");
-            match (a, b) {
-                (None, None) => None,
-                (a, b) => Some(format!("A={}, B={}", a.unwrap_or("-".into()), b.unwrap_or("-".into()))),
-            }
-        }
         "Custom" => prop_str(props, "Description"),
         "FunctionInput" | "FunctionOutput" => prop_str(props, "InputName").or_else(|| prop_str(props, "OutputName")),
         _ => None,
     };
     (title, subtitle)
+}
+
+/// The value of a constant or parameter expression, shown on its output like
+/// the editor's value field: `0.5`, `(R=0.5,G=0.5)`, `(R=1,G=0,B=0)`, `true`.
+/// Values left at the class default are not saved: 0, black, false.
+fn constant_value(cls: &str, props: &[Property]) -> Option<String> {
+    let num = |name: &str| prop_str(props, name).unwrap_or_else(|| "0".into());
+    let vector = |name: &str, axes: &[&str]| {
+        let saved = prop_str(props, name).unwrap_or_default();
+        let parts: Vec<String> = axes
+            .iter()
+            .map(|a| {
+                let v = saved
+                    .trim_matches(|c| c == '(' || c == ')')
+                    .split(',')
+                    .find_map(|kv| kv.strip_prefix(&format!("{a}=")))
+                    .unwrap_or("0");
+                format!("{a}={v}")
+            })
+            .collect();
+        format!("({})", parts.join(","))
+    };
+    match cls {
+        "Constant" => Some(num("R")),
+        "Constant2Vector" => Some(format!("(R={},G={})", num("R"), num("G"))),
+        "Constant3Vector" => Some(vector("Constant", &["R", "G", "B"])),
+        "Constant4Vector" => Some(vector("Constant", &["R", "G", "B", "A"])),
+        "ScalarParameter" => Some(num("DefaultValue")),
+        "VectorParameter" => Some(vector("DefaultValue", &["R", "G", "B", "A"])),
+        "DoubleVectorParameter" => Some(vector("DefaultValue", &["X", "Y", "Z", "W"])),
+        "StaticBoolParameter" | "StaticSwitchParameter" => {
+            Some(prop_str(props, "DefaultValue").unwrap_or_else(|| "false".into()))
+        }
+        _ => None,
+    }
+}
+
+/// The constant an unconnected input of a math expression uses (`ConstB` of
+/// Multiply, …): the saved value, else the class default, which is not saved.
+fn input_constant(cls: &str, props: &[Property], pin: &str) -> Option<String> {
+    let (prop_name, default) = match (cls, pin) {
+        ("Add" | "Multiply" | "Max" | "Min", "A") => ("ConstA", "0"),
+        ("Add" | "Multiply" | "Max" | "Min", "B") => ("ConstB", "1"),
+        ("Subtract", "A") => ("ConstA", "1"),
+        ("Subtract", "B") => ("ConstB", "1"),
+        ("Divide", "A") => ("ConstA", "1"),
+        ("Divide", "B") => ("ConstB", "2"),
+        ("LinearInterpolate", "A") => ("ConstA", "0"),
+        ("LinearInterpolate", "B") => ("ConstB", "1"),
+        ("LinearInterpolate", "Alpha") => ("ConstAlpha", "0.5"),
+        ("Power", "Exponent") => ("ConstExponent", "2"),
+        ("Clamp", "Min") => ("MinDefault", "0"),
+        ("Clamp", "Max") => ("MaxDefault", "1"),
+        ("Fresnel", "ExponentIn") => ("Exponent", "5"),
+        ("Fresnel", "BaseReflectFractionIn") => ("BaseReflectFraction", "0.04"),
+        ("If", "B") => ("ConstB", "0"),
+        _ => return None,
+    };
+    if let Some(Value::Input(i)) = prop(props, pin) {
+        if i.expression.is_some() {
+            return None;
+        }
+    }
+    Some(prop_str(props, prop_name).unwrap_or_else(|| default.into()))
 }
 
 /// Compares the graphs of two versions, matched by name; nodes by id, links
@@ -531,8 +596,12 @@ fn pin_ids(n: &Node) -> (Vec<&str>, Vec<&str>) {
 }
 
 /// Changed input defaults (Blueprint pin values, material output constants).
+/// Expression pins show properties (`ConstB`, …) that are listed already.
 fn pin_changes(old: &Node, new: &Node) -> Vec<PropertyChange> {
     let mut out = Vec::new();
+    if new.kind == NodeKind::Expression {
+        return out;
+    }
     for p in &new.inputs {
         let prev = old.inputs.iter().find(|o| o.id == p.id);
         let before = prev.and_then(|o| o.value.clone());

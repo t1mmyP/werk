@@ -89,9 +89,15 @@ impl GitCli {
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
+            // Merges report conflicts ("CONFLICT (content): …") on stdout, while
+            // stderr only holds the fetch lines; keep both so the UI can explain it.
             let mut stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if stderr.is_empty() {
-                stderr = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                stderr = stdout;
+            } else if !stdout.is_empty() && !stderr.contains(&stdout) {
+                stderr = format!("{stderr}
+{stdout}");
             }
             Err(Error::Command { command: args.join(" "), stderr })
         }
@@ -264,12 +270,40 @@ impl GitCli {
         self.run(&["push", "--delete", remote, &format!("refs/tags/{name}")])
     }
 
+    /// Stashes the changes (untracked files included) to `paths`, or to every
+    /// file when `paths` is empty.
+    pub fn stash_push(&self, message: &str, paths: &[String]) -> Result<()> {
+        let args = ["stash", "push", "--include-untracked", "--message", message];
+        if paths.is_empty() {
+            self.run(&args).map(drop)
+        } else {
+            self.run_with_paths(&args, paths).map(drop)
+        }
+    }
+
+    /// Re-applies the newest stash and drops it (kept by git when it conflicts).
+    pub fn stash_pop(&self) -> Result<String> {
+        self.run(&["stash", "pop"])
+    }
+
+    /// Stops an unfinished merge / rebase / cherry-pick / revert (`what` is the
+    /// git command) and returns to the state before it.
+    pub fn abort(&self, what: &str) -> Result<()> {
+        self.run(&[what, "--abort"]).map(drop)
+    }
+
     pub fn fetch(&self) -> Result<String> {
         self.run(&["fetch", "--all", "--prune"])
     }
 
-    pub fn pull(&self) -> Result<String> {
-        self.run(&["pull", "--no-edit"])
+    /// Pulls the upstream. `rebase`: `None` follows the user's config (`pull.rebase`),
+    /// `Some(false)` merges, `Some(true)` rebases – the answer to "divergent branches".
+    pub fn pull(&self, rebase: Option<bool>) -> Result<String> {
+        match rebase {
+            None => self.run(&["pull", "--no-edit"]),
+            Some(false) => self.run(&["pull", "--no-edit", "--no-rebase"]),
+            Some(true) => self.run(&["pull", "--no-edit", "--rebase"]),
+        }
     }
 
     /// Pushes the current branch. Without an upstream, sets one on `remote`.

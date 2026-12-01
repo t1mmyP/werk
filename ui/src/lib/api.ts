@@ -133,6 +133,106 @@ export type AssetSource =
   | { kind: "working"; path: string; source: "head" | "index" | "workdir" }
   | { kind: "commit"; id: string; path: string };
 
+// ---- TouchDesigner (.toe / .tox), read by werk-toe
+
+export type ToeStatus = "added" | "removed" | "changed";
+
+/** Tile in network units; y points up and (x, y) is the lower left corner. */
+export interface ToeRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ToeParam {
+  name: string;
+  value: string;
+  expr: string | null;
+  /** Evaluates the expression rather than the constant. */
+  expressionMode: boolean;
+}
+
+export interface ToeParamChange {
+  name: string;
+  before: ToeParam | null;
+  after: ToeParam | null;
+  changed: boolean;
+}
+
+export interface ToeDiffLine {
+  /** " ", "+", "-", or "…" for skipped unchanged lines. */
+  origin: string;
+  text: string;
+  oldNo: number | null;
+  newNo: number | null;
+}
+
+export interface ToeDataChange {
+  /** File kind: "text", "table", "cparm", "panel", "chop", … */
+  kind: string;
+  /** Written by the user (DAT contents, custom parameters) rather than runtime state. */
+  content: boolean;
+  status: ToeStatus | null;
+  text: string | null;
+  truncated: boolean;
+  lines: ToeDiffLine[];
+}
+
+export interface ToeNode {
+  name: string;
+  path: string;
+  /** TOP, CHOP, SOP, DAT, MAT, COMP, POP */
+  family: string;
+  opType: string;
+  tile: ToeRect;
+  oldTile: ToeRect | null;
+  color: [number, number, number] | null;
+  flags: string[];
+  viewer: boolean;
+  /** Operator this one is docked to. */
+  dock: string | null;
+  status: ToeStatus | null;
+  moved: boolean;
+  props: { name: string; before: string | null; after: string | null }[];
+  params: ToeParamChange[];
+  data: ToeDataChange[];
+  innerChanges: number;
+}
+
+export interface ToeLink {
+  from: string;
+  /** `out1` when the wire leaves a COMP through one of its out operators. */
+  fromOutput: string | null;
+  to: string;
+  index: number;
+  comp: boolean;
+  external: boolean;
+  status: ToeStatus | null;
+}
+
+export interface ToeNetwork {
+  /** COMP path; "" is the root. */
+  path: string;
+  status: ToeStatus | null;
+  nodes: ToeNode[];
+  links: ToeLink[];
+  changes: number;
+  totalChanges: number;
+}
+
+export interface ToeSide {
+  build: string | null;
+  operators: number;
+  error: string | null;
+}
+
+export interface ToeCompare {
+  before: ToeSide | null;
+  after: ToeSide | null;
+  diff: { networks: ToeNetwork[]; settings: ToeDataChange[] } | null;
+}
+
 export interface AssetObject {
   /** Path below the package, e.g. `BP_Door:EventGraph.K2Node_CallFunction_3`. */
   path: string;
@@ -316,8 +416,29 @@ export interface ProjectSettings {
   authorName: string | null;
   authorEmail: string | null;
   displayName: string | null;
+  /** Editor id for "Open in text editor"; null = the default from Settings > General. */
+  editor?: string | null;
   /** System git defaults were chosen on purpose (derived from accountId on save). */
   systemDefaults?: boolean;
+}
+
+/** A code / text editor installed on this machine. */
+export interface EditorInfo {
+  id: string;
+  name: string;
+  path: string;
+  /** The program's own icon as a data URL; missing when it could not be read. */
+  icon?: string;
+}
+
+let editorIconsPromise: Promise<Record<string, string>> | null = null;
+/** Icons of the installed editors, read once per window; never rejects. */
+export function editorIcons(): Promise<Record<string, string>> {
+  editorIconsPromise ??= api.editorIcons().catch(() => {
+    editorIconsPromise = null;
+    return {};
+  });
+  return editorIconsPromise;
 }
 
 export interface ProjectSettingsView {
@@ -436,6 +557,12 @@ export const api = {
   repoInfo: () => invoke<RepoInfo>("repo_info"),
   showProjectFolder: () => invoke<void>("show_project_folder"),
   showProjectTerminal: () => invoke<void>("show_project_terminal"),
+  showProjectEditor: () => invoke<void>("show_project_editor"),
+  /** Editor "Open in text editor" uses for the open project (null = none installed). */
+  projectEditor: () => invoke<EditorInfo | null>("project_editor"),
+  listEditors: () => invoke<EditorInfo[]>("list_editors"),
+  /** Editor id → icon data URL; cached per window (see `editorIcons`). */
+  editorIcons: () => invoke<Record<string, string>>("editor_icons"),
   status: () => invoke<StatusEntry[]>("status"),
   branches: () => invoke<BranchInfo[]>("branches"),
   /** worktree: the working tree has changes; adds a WORKTREE_ID row on top of HEAD. */
@@ -455,11 +582,19 @@ export const api = {
   /** Reads up to two versions of an Unreal asset; a null side did not exist. */
   unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
     invoke<AssetCompare>("unreal_asset", { before, after }),
+  /** Reads up to two versions of a TouchDesigner .toe/.tox; a null side did not exist. */
+  touchdesignerFile: (before: AssetSource | null, after: AssetSource | null) =>
+    invoke<ToeCompare>("touchdesigner_file", { before, after }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),
   unstage: (paths: string[]) => invoke<void>("unstage", { paths }),
   discard: (paths: string[]) => invoke<void>("discard", { paths }),
+  /** Stashes the changes to `paths` (every file when empty), untracked files included. */
+  stashPush: (paths: string[], message: string) => invoke<void>("stash_push", { paths, message }),
+  stashPop: () => invoke<string>("stash_pop"),
+  /** Aborts the merge / rebase / cherry-pick / revert in progress. */
+  abortOperation: () => invoke<void>("abort_operation"),
   commit: (message: string, amend: boolean) => invoke<void>("commit", { message, amend }),
   checkout: (branch: string, remote: boolean) => invoke<void>("checkout", { branch, remote }),
   createBranch: (name: string, start: string | null, checkout: boolean) =>
@@ -471,7 +606,8 @@ export const api = {
     invoke<void>("create_tag", { name, target, message, push }),
   deleteTag: (name: string, remote: boolean) => invoke<void>("delete_tag", { name, remote }),
   fetch: () => invoke<string>("fetch"),
-  pull: () => invoke<string>("pull"),
+  /** rebase: undefined follows git config, false merges, true rebases. */
+  pull: (rebase?: boolean) => invoke<string>("pull", { rebase: rebase ?? null }),
   push: () => invoke<string>("push"),
 
   listAccounts: () => invoke<Account[]>("list_accounts"),

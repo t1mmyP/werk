@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { ask } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import {
     api,
@@ -11,22 +10,27 @@
     type StatusEntry,
   } from "./api";
   import DiffView from "./DiffView.svelte";
+  import DiscardDialog from "./DiscardDialog.svelte";
   import Icon from "./Icon.svelte";
   import ImageCompare, { type Side } from "./preview/ImageCompare.svelte";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import ToeView from "./touchdesigner/ToeView.svelte";
   import type { AssetSource } from "./api";
   import { hasTextSource, previewKind } from "./preview/kinds";
 
   let {
     info,
     status,
+    reveal = null,
     onChanged,
     onError,
   }: {
     info: RepoInfo;
     status: StatusEntry[];
+    /** A file to select and scroll to (e.g. from an error dialog); a new object reveals again. */
+    reveal?: { path: string } | null;
     onChanged: () => Promise<void>;
-    onError: (msg: string) => void;
+    onError: (msg: string, retry?: () => Promise<unknown>) => void;
   } = $props();
 
   type ListKey = "unstaged" | "staged";
@@ -97,7 +101,7 @@
       try {
         await op();
       } catch (e) {
-        onError(errorText(e));
+        onError(errorText(e), op);
       } finally {
         busyCount--;
       }
@@ -297,6 +301,30 @@
     anchor = paths[0] ?? null;
   }
 
+  // Shows `reveal`: selects it in the list that holds it, opens its folders and scrolls to it.
+  $effect(() => {
+    const target = reveal;
+    if (!target) return;
+    untrack(() => {
+      const k: ListKey | null = unstaged.some((r) => r.path === target.path)
+        ? "unstaged"
+        : staged.some((r) => r.path === target.path)
+          ? "staged"
+          : null;
+      if (!k) return;
+      const parts = target.path.split("/").slice(0, -1);
+      const open = new Set(collapsed);
+      parts.forEach((_, i) => open.delete(`${k}:${parts.slice(0, i + 1).join("/")}`));
+      collapsed = open;
+      selectOnly(k, target.path);
+      requestAnimationFrame(() =>
+        document
+          .querySelector(`section[data-list="${k}"] li[data-path="${CSS.escape(target.path)}"]`)
+          ?.scrollIntoView({ block: "center" }),
+      );
+    });
+  });
+
   // ---- Drag and drop (pointer based; the WebView's native DnD is reserved for OS file drops).
   let drag = $state<{ from: ListKey; paths: string[]; x: number; y: number } | null>(null);
   let dropTarget = $state<ListKey | null>(null);
@@ -358,6 +386,7 @@
       endDrag();
       return;
     }
+    if (confirmDiscard) return; // the dialog handles its own keys
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(t.tagName))) return;
     if (e.key === "Escape" && selPaths.length) {
@@ -366,6 +395,11 @@
     } else if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       selectAll(hoverList ?? "unstaged");
+    } else if ((e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      // Only unstaged changes can be discarded (like the row button).
+      if (selList !== "unstaged" || !selection.length) return;
+      e.preventDefault();
+      discard(selection);
     } else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && selection.length) {
       e.preventDefault();
       move(selList === "unstaged" ? "stage" : "unstage", selection);
@@ -415,10 +449,10 @@
     return { row: r, before, after };
   });
 
-  /** Unreal assets: before/after read and compared by the backend. */
+  /** Unreal assets and TouchDesigner files: before/after read and compared by the backend. */
   const unrealCompare = $derived.by(() => {
     const r = shownRow;
-    if (!r || previewKind(r.path) !== "unreal") return null;
+    if (!r || (previewKind(r.path) !== "unreal" && previewKind(r.path) !== "touchdesigner")) return null;
     const isStaged = selList === "staged";
     const src = (path: string, source: "head" | "index" | "workdir"): AssetSource => ({ kind: "working", path, source });
     const isNew = r.kind === "added" || r.kind === "untracked";
@@ -427,14 +461,22 @@
     return { row: r, before, after };
   });
 
-  async function discard(paths: string[]) {
+  // ---- Discard: asks first, unless "Don't ask again" was ticked once.
+  const SKIP_DISCARD_CONFIRM_KEY = "werk.discard.skipConfirm";
+  let confirmDiscard = $state<string[] | null>(null);
+
+  function discard(paths: string[]) {
     paths = paths.filter((p) => !pending.has(p));
-    if (!paths.length) return;
-    const ok = await ask(
-      `Discard changes in ${paths.length === 1 ? paths[0] : `${paths.length} files`}?\nThis cannot be undone.`,
-      { title: "Discard changes", kind: "warning" },
-    );
-    if (ok) run(() => api.discard(paths));
+    if (!paths.length || busy || confirmDiscard) return;
+    if (localStorage.getItem(SKIP_DISCARD_CONFIRM_KEY) === "1") run(() => api.discard(paths));
+    else confirmDiscard = paths;
+  }
+
+  function onDiscardConfirmed(dontAsk: boolean) {
+    const paths = confirmDiscard;
+    confirmDiscard = null;
+    if (dontAsk) localStorage.setItem(SKIP_DISCARD_CONFIRM_KEY, "1");
+    if (paths?.length) run(() => api.discard(paths));
   }
 
   function commit() {
@@ -465,6 +507,10 @@
 
 <svelte:window onkeydown={onWindowKey} />
 
+{#if confirmDiscard}
+  <DiscardDialog paths={confirmDiscard} onConfirm={onDiscardConfirmed} onCancel={() => (confirmDiscard = null)} />
+{/if}
+
 {#snippet progress(text: string)}
   <div class="progress" role="status">
     <span class="spin"></span>
@@ -487,6 +533,7 @@
 
 {#snippet fileRow(k: ListKey, r: Row, depth: number | null)}
   <li
+    data-path={r.path}
     class:selected={isSelected(k, r.path)}
     class:moving={r.moving}
     class:from-below={r.moving && k === "unstaged"}
@@ -630,7 +677,16 @@
   </div>
 
   <div class="diff-pane">
-    {#if unrealCompare}
+    {#if unrealCompare && previewKind(unrealCompare.row.path) === "touchdesigner"}
+      <ToeView
+        path={unrealCompare.row.path}
+        oldPath={unrealCompare.row.oldPath}
+        kind={unrealCompare.row.kind}
+        before={unrealCompare.before}
+        after={unrealCompare.after}
+        reloadKey={status}
+      />
+    {:else if unrealCompare}
       <UnrealAssetView
         path={unrealCompare.row.path}
         oldPath={unrealCompare.row.oldPath}

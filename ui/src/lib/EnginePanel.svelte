@@ -93,9 +93,9 @@
     </div>
 
     {#if status.state === "installed" || status.state === "unknown"}
-      <button class="primary open" disabled={launching} onclick={() => launch(null)}>
+      <button class="primary open" disabled={launching} title="Open in {shortName}" onclick={() => launch(null)}>
         <Icon name="play" size={14} />
-        {launching ? "Starting…" : `Open in ${shortName}`}
+        {launching ? "Starting…" : "Launch project"}
       </button>
     {:else if status.state === "mismatch"}
       <div class="other">
@@ -106,7 +106,7 @@
         </select>
         <button class="open" disabled={launching || !pick} onclick={() => launch(pick)}>
           <Icon name="play" size={14} />
-          {launching ? "Starting…" : "Open"}
+          {launching ? "Starting…" : "Launch"}
         </button>
       </div>
       <p class="hint dim">Opening with another version may upgrade the project.</p>
