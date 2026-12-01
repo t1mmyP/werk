@@ -51,6 +51,11 @@ pub fn guess_version(path: &Path) -> Option<String> {
             return Some(s.into_owned());
         }
     }
+    // The default TouchDesigner folder carries no version; the program itself does.
+    let name = name_of(path).to_ascii_lowercase();
+    if name == "touchdesigner.exe" || name == "touchdesigner.app" || name == "touchdesigner" {
+        return touchdesigner_build(path);
+    }
     None
 }
 
@@ -195,7 +200,8 @@ fn touchdesigner() -> Vec<(Option<String>, PathBuf)> {
             }
             let exe = dir.join("bin").join("TouchDesigner.exe");
             if exe.is_file() {
-                out.push((name.strip_prefix("TouchDesigner.").map(str::to_string), exe));
+                let version = name.strip_prefix("TouchDesigner.").map(str::to_string).or_else(|| touchdesigner_build(&exe));
+                out.push((version, exe));
             }
         }
     }
@@ -204,10 +210,54 @@ fn touchdesigner() -> Vec<(Option<String>, PathBuf)> {
         let name = name_of(&dir);
         if name.starts_with("TouchDesigner") && name.ends_with(".app") {
             let v = name.trim_end_matches(".app").strip_prefix("TouchDesigner.").map(str::to_string);
+            let v = v.or_else(|| touchdesigner_build(&dir));
             out.push((v, dir));
         }
     }
     out
+}
+
+/// The build ("2025.33230") of an installed TouchDesigner. The current install
+/// lives in a plain `TouchDesigner` folder, so the version comes from the program:
+/// the `ProductVersion` resource of TouchDesigner.exe ("0.99.2025.33230") on
+/// Windows, `Info.plist` inside the .app bundle on macOS.
+fn touchdesigner_build(program: &Path) -> Option<String> {
+    if program.is_dir() {
+        let plist = std::fs::read_to_string(program.join("Contents").join("Info.plist")).ok()?;
+        return ["CFBundleShortVersionString", "CFBundleVersion"].iter().find_map(|key| {
+            let after = &plist[plist.find(&format!("<key>{key}</key>"))?..];
+            let value = after.split("<string>").nth(1)?.split("</string>").next()?;
+            td_build_in(value)
+        });
+    }
+    let bytes = std::fs::read(program).ok()?;
+    pe_string(&bytes, "ProductVersion").and_then(|v| td_build_in(&v))
+}
+
+/// Finds "<year>.<build>" in a version string: "0.99.2025.33230" -> "2025.33230".
+fn td_build_in(s: &str) -> Option<String> {
+    let parts: Vec<&str> = s.split(|c: char| !c.is_ascii_digit()).collect();
+    parts.windows(2).find_map(|w| {
+        let year_like = w[0].len() == 4 && w[0].starts_with("20");
+        (year_like && !w[1].is_empty()).then(|| format!("{}.{}", w[0], w[1]))
+    })
+}
+
+/// Reads a string from a PE file's version resource (`StringFileInfo`), where
+/// keys and values are UTF-16LE and each value starts at a 4-byte boundary.
+fn pe_string(bytes: &[u8], key: &str) -> Option<String> {
+    let needle: Vec<u8> = key.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let at = bytes.windows(needle.len()).position(|w| w == needle.as_slice())?;
+    let mut i = at + needle.len();
+    i = (i + 3) & !3;
+    let units: Vec<u16> = bytes
+        .get(i..)?
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .take(64)
+        .collect();
+    String::from_utf16(&units).ok().filter(|v| !v.is_empty())
 }
 
 #[cfg(test)]
@@ -229,5 +279,33 @@ mod tests {
         assert_eq!(guess_version(Path::new("D:/Epic/UE_5.4/Engine/Binaries/Win64/UnrealEditor.exe")).as_deref(), Some("5.4"));
         assert_eq!(guess_version(Path::new("D:/Tools/Godot_v4.3-stable_win64.exe")).as_deref(), Some("4.3"));
         assert_eq!(guess_version(Path::new("D:/Tools/editor.exe")), None);
+    }
+
+    #[test]
+    fn touchdesigner_build_from_version_strings() {
+        assert_eq!(td_build_in("0.99.2025.33230").as_deref(), Some("2025.33230"));
+        assert_eq!(td_build_in("2023.11880").as_deref(), Some("2023.11880"));
+        assert_eq!(td_build_in("1.0.0.1"), None);
+    }
+
+    #[test]
+    fn reads_pe_version_string() {
+        // Key, NUL, padding to a 4-byte boundary, then the value.
+        let mut bytes = vec![0u8; 3];
+        bytes.extend("ProductVersion\0".encode_utf16().flat_map(u16::to_le_bytes));
+        while bytes.len() % 4 != 0 {
+            bytes.push(0);
+        }
+        bytes.extend("0.99.2025.33230\0".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(pe_string(&bytes, "ProductVersion").as_deref(), Some("0.99.2025.33230"));
+    }
+
+    /// `cargo test -p werk-settings -- --ignored` on a machine with TouchDesigner.
+    #[test]
+    #[ignore]
+    fn installed_touchdesigner_has_version() {
+        let found = detect(EngineKind::TouchDesigner);
+        println!("{found:?}");
+        assert!(found.iter().all(|i| i.version.is_some()));
     }
 }

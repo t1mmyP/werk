@@ -14,6 +14,10 @@ use crate::{blocking, current_repo, err, AppState, CmdResult};
 /// Icons larger than this are skipped rather than inlined into the page.
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
+/// Detection including the TouchDesigner build. Reading it unpacks the .toe
+/// with `toeexpand`, but the result is cached per file until it changes.
+const FULL_DETECT: DetectOptions = DetectOptions { touchdesigner_version: true };
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineView {
@@ -150,7 +154,7 @@ fn overview(store: &Store, path: &Path) -> ProjectOverview {
             None
         }
     };
-    let detected = werk_project::detect(path);
+    let detected = werk_project::detect_with(path, &FULL_DETECT);
     let engine = file.as_ref().and_then(|f| f.engine.clone()).or_else(|| detected.clone());
 
     if let (Some(own), Some(found)) = (&engine, &detected) {
@@ -236,7 +240,7 @@ pub async fn setup_project(state: State<'_, AppState>, path: String) -> CmdResul
     blocking(move || {
         let root = PathBuf::from(&path);
         let existing = werk_project::load(&root).map_err(err)?;
-        let detected = werk_project::detect_with(&root, &DetectOptions { touchdesigner_version: true });
+        let detected = werk_project::detect_with(&root, &FULL_DETECT);
         let file = match existing {
             Some(mut f) => {
                 if let Some(found) = detected {
@@ -287,7 +291,7 @@ pub async fn project_meta(state: State<'_, AppState>) -> CmdResult<ProjectMetaVi
     let root = current_repo(&state)?;
     blocking(move || {
         let file = werk_project::load(&root).map_err(err)?;
-        let detected = werk_project::detect(&root);
+        let detected = werk_project::detect_with(&root, &FULL_DETECT);
         let engine = file.as_ref().and_then(|f| f.engine.clone()).or_else(|| detected.clone());
         let icon_preview =
             werk_project::find_icon(&root, file.as_ref(), engine.as_ref()).and_then(|p| icon_data_url(&p));
@@ -379,15 +383,18 @@ fn project_engine(root: &Path) -> Option<Engine> {
         // Fill it from the engine's own files, else the editor opens without a project.
         Some(mut e) => {
             let stale = e.project_file.as_deref().is_none_or(|f| !root.join(f).exists());
-            if stale {
-                if let Some(found) = werk_project::detect(root).filter(|d| d.kind == e.kind) {
-                    e.project_file = found.project_file;
+            // A TouchDesigner entry saved without toeexpand has no build yet.
+            if stale || e.version.is_none() {
+                if let Some(found) = werk_project::detect_with(root, &FULL_DETECT).filter(|d| d.kind == e.kind) {
+                    if stale {
+                        e.project_file = found.project_file;
+                    }
                     e.version = e.version.or(found.version);
                 }
             }
             Some(e)
         }
-        None => werk_project::detect(root),
+        None => werk_project::detect_with(root, &FULL_DETECT),
     };
     engine.filter(|e| e.kind != EngineKind::Generic)
 }
@@ -412,6 +419,8 @@ fn engine_status(settings: &werk_settings::SettingsStore, root: &Path) -> CmdRes
         Some(want) => {
             if let Some(i) = installs.iter().find(|i| i.version.as_deref() == Some(want)) {
                 (InstallState::Installed, Some(i.clone()))
+            } else if let Some(i) = newer_touchdesigner(&engine, &installs, program.default_installation.as_deref()) {
+                (InstallState::Installed, Some(i))
             } else if let Some(i) = installs.iter().find(|i| i.version.is_none()) {
                 (InstallState::Unknown, Some(i.clone()))
             } else {
@@ -420,6 +429,28 @@ fn engine_status(settings: &werk_settings::SettingsStore, root: &Path) -> CmdRes
         }
     };
     Ok(EngineStatus { engine: Some(engine.into()), state, matched, installations: installs })
+}
+
+/// TouchDesigner opens files saved by older builds, so any build at least as new
+/// as the project's will do. Prefers the default installation if it qualifies,
+/// else the closest newer build (least likely to change the file on save).
+fn newer_touchdesigner(
+    engine: &Engine,
+    installs: &[werk_settings::Installation],
+    default: Option<&str>,
+) -> Option<werk_settings::Installation> {
+    use werk_settings::install::compare_versions;
+    if engine.kind != EngineKind::TouchDesigner {
+        return None;
+    }
+    let want = engine.version.as_deref()?;
+    let mut newer: Vec<_> =
+        installs.iter().filter(|i| compare_versions(i.version.as_deref(), Some(want)).is_ge()).collect();
+    if let Some(i) = newer.iter().find(|i| Some(i.id.as_str()) == default) {
+        return Some((*i).clone());
+    }
+    newer.sort_by(|a, b| compare_versions(a.version.as_deref(), b.version.as_deref()));
+    newer.first().map(|i| (*i).clone())
 }
 
 /// Engine of the open project and whether it is installed (sidebar panel).

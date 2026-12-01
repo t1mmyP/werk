@@ -1,8 +1,12 @@
 //! Finds which engine a repository is built with by reading the engine's own
 //! project files.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use crate::model::{Engine, EngineKind};
 use crate::relative_to;
@@ -125,12 +129,39 @@ fn touchdesigner(root: &Path, file: &Path, options: &DetectOptions) -> Engine {
     Engine { kind: EngineKind::TouchDesigner, version, project_file: relative_to(root, file) }
 }
 
+/// Builds already read, keyed by file and its size/mtime, so the start screen
+/// and the project page don't unpack the same .toe again on every refresh.
+type BuildCache = HashMap<PathBuf, (u64, Option<SystemTime>, Option<String>)>;
+static BUILDS: OnceLock<Mutex<BuildCache>> = OnceLock::new();
+
+fn toe_build(file: &Path) -> Option<String> {
+    let meta = std::fs::metadata(file).ok()?;
+    let stamp = (meta.len(), meta.modified().ok());
+    let cache = BUILDS.get_or_init(Default::default);
+    if let Some((len, modified, build)) = cache.lock().ok()?.get(file) {
+        if (*len, *modified) == stamp {
+            return build.clone();
+        }
+    }
+    let build = toe_build_uncached(file);
+    // Without toeexpand nothing can be read; don't remember that, it may get installed.
+    if toeexpand().is_some() {
+        if let Ok(mut c) = cache.lock() {
+            c.insert(file.to_path_buf(), (stamp.0, stamp.1, build.clone()));
+        }
+    }
+    build
+}
+
 /// The build ("2025.33230") is only stored inside the compressed .toe, in its
 /// `.build` entry. TouchDesigner's `toeexpand` unpacks the file next to itself,
-/// so we run it on a copy in a temporary folder.
-fn toe_build(file: &Path) -> Option<String> {
+/// so we run it on a copy in a temporary folder of its own (several projects
+/// may be read at the same time).
+fn toe_build_uncached(file: &Path) -> Option<String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let tool = toeexpand()?;
-    let tmp = std::env::temp_dir().join(format!("werk-toe-{}", std::process::id()));
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("werk-toe-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).ok()?;
     let result = (|| {

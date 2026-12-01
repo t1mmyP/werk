@@ -706,7 +706,7 @@ export interface ReleaseInput {
 
 export interface EngineStatus {
   engine: EngineInfo | null;
-  /** installed: right version · unknown: version unreadable · mismatch: only others · missing: none. */
+  /** installed: right version (for TouchDesigner also a newer build) · unknown: version unreadable · mismatch: only others · missing: none. */
   state: "installed" | "unknown" | "mismatch" | "missing";
   matched: { id: string; version: string | null; path: string; detected: boolean } | null;
   installations: { id: string; version: string | null; path: string; detected: boolean }[];
