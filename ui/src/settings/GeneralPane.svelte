@@ -11,6 +11,10 @@
   let message = $state<{ ok: boolean; text: string } | null>(null);
   let busy = $state(false);
 
+  // Kept in localStorage (shared with the main window); see ChangesView's discard.
+  const SKIP_DISCARD_CONFIRM_KEY = "werk.discard.skipConfirm";
+  let askDiscard = $state(localStorage.getItem(SKIP_DISCARD_CONFIRM_KEY) !== "1");
+
   const isWindows = navigator.userAgent.includes("Windows");
   const isMac = navigator.userAgent.includes("Mac");
   const terminalOptions: { kind: TerminalKind; label: string }[] = isWindows
@@ -35,8 +39,14 @@
   onMount(() => {
     load();
     api.environment().then((e) => (env = e));
+    // "Don't ask again" ticked in the main window while this pane is open.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SKIP_DISCARD_CONFIRM_KEY) askDiscard = e.newValue !== "1";
+    };
+    window.addEventListener("storage", onStorage);
     const un = onSettingsChanged((w) => w === "accounts" && api.listAccounts().then((a) => (accounts = a)));
     return () => {
+      window.removeEventListener("storage", onStorage);
       un.then((f) => f());
     };
   });
@@ -64,6 +74,8 @@
     try {
       await settingsApi.saveDefaults($state.snapshot(defaults));
       await api.saveAppSettings({ githubClientId: app.githubClientId?.trim() || null });
+      if (askDiscard) localStorage.removeItem(SKIP_DISCARD_CONFIRM_KEY);
+      else localStorage.setItem(SKIP_DISCARD_CONFIRM_KEY, "1");
       await announceSettingsChanged("general");
       message = { ok: true, text: "Saved" };
       await load();
@@ -126,6 +138,14 @@
         {/if}
       </div>
 
+
+      <div class="section">
+        <h3>Confirmations</h3>
+        <label class="check">
+          <input type="checkbox" bind:checked={askDiscard} /> Ask before discarding changes
+        </label>
+        <p class="hint dim">Turned off by "Don't ask again" in the discard dialog.</p>
+      </div>
       <div class="section">
         <h3>GitHub sign-in</h3>
         <p class="hint dim">
