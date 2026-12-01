@@ -18,6 +18,23 @@ pub enum AssetSource {
     Commit { id: String, path: String },
 }
 
+impl AssetSource {
+    pub fn path(&self) -> &str {
+        match self {
+            AssetSource::Working { path, .. } | AssetSource::Commit { path, .. } => path,
+        }
+    }
+
+    /// File contents, with LFS pointers resolved.
+    pub fn bytes(&self, repo: &Repo) -> Result<Vec<u8>, String> {
+        match self {
+            AssetSource::Working { path, source } => repo.working_file_bytes(path, source),
+            AssetSource::Commit { id, path } => repo.commit_file_bytes(id, path),
+        }
+        .map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetSide {
@@ -38,11 +55,7 @@ pub struct AssetCompare {
 }
 
 fn load(repo: &Repo, src: &AssetSource) -> AssetSide {
-    let bytes = match src {
-        AssetSource::Working { path, source } => repo.working_file_bytes(path, source),
-        AssetSource::Commit { id, path } => repo.commit_file_bytes(id, path),
-    };
-    let parsed = bytes.map_err(|e| e.to_string()).and_then(|b| werk_uasset::read(&b).map_err(|e| e.to_string()));
+    let parsed = src.bytes(repo).and_then(|b| werk_uasset::read(&b).map_err(|e| e.to_string()));
     match parsed {
         Ok(info) => {
             let thumbnail = info.thumbnail.as_ref().map(|t| {

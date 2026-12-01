@@ -9,6 +9,7 @@ mod new_project;
 mod project;
 mod settings;
 mod tracker;
+mod unity;
 mod unreal;
 mod updater;
 
@@ -649,6 +650,7 @@ pub fn run() {
             project_settings,
             save_project_settings,
             unreal::unreal_asset,
+            unity::unity_asset,
             home::project_readme,
             home::readme_image,
             home::repo_stats,

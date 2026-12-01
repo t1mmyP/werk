@@ -5,6 +5,7 @@
   import ImagePreview from "./preview/ImagePreview.svelte";
   import ModelPreview from "./preview/ModelPreview.svelte";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import UnityAssetView from "./unity/UnityAssetView.svelte";
 
   let {
     file,
@@ -31,7 +32,7 @@
     bytes = null;
     bytesError = null;
     // Unreal assets are read in the backend, not from raw bytes.
-    if (!id || !f || !k || k === "unreal") return;
+    if (!id || !f || !k || k === "unreal" || k === "unity") return;
     let stale = false;
     bytesLoading = true;
     api
@@ -74,6 +75,10 @@
     {#if previewing && kind === "unreal"}
       <div class="unreal">
         <UnrealAssetView path={file.path} before={null} after={{ kind: "commit", id: commitId!, path: file.path }} />
+      </div>
+    {:else if previewing && kind === "unity"}
+      <div class="unreal">
+        <UnityAssetView path={file.path} before={null} after={{ kind: "commit", id: commitId!, path: file.path }} />
       </div>
     {:else if previewing}
       {#if bytesError}

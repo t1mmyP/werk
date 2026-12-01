@@ -14,6 +14,7 @@
   import Icon from "./Icon.svelte";
   import ImageCompare, { type Side } from "./preview/ImageCompare.svelte";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import UnityAssetView from "./unity/UnityAssetView.svelte";
   import type { AssetSource } from "./api";
   import { hasTextSource, previewKind } from "./preview/kinds";
 
@@ -427,6 +428,18 @@
     return { row: r, before, after };
   });
 
+  /** Unity YAML files: values compared by the backend, the text diff one click away. */
+  const unityCompare = $derived.by(() => {
+    const r = shownRow;
+    if (!r || previewKind(r.path) !== "unity") return null;
+    const isStaged = selList === "staged";
+    const src = (path: string, source: "head" | "index" | "workdir"): AssetSource => ({ kind: "working", path, source });
+    const isNew = r.kind === "added" || r.kind === "untracked";
+    const before = isNew ? null : src(r.oldPath ?? r.path, isStaged ? "head" : "index");
+    const after = r.kind === "deleted" ? null : src(r.path, isStaged ? "index" : "workdir");
+    return { row: r, before, after };
+  });
+
   async function discard(paths: string[]) {
     paths = paths.filter((p) => !pending.has(p));
     if (!paths.length) return;
@@ -557,7 +570,12 @@
 {/snippet}
 
 {#snippet diffActions()}
-  {#if compare && hasTextSource(compare.row.path)}
+  {#if unityCompare}
+    <div class="switch">
+      <button class="ghost tiny" class:active={!showDiff} onclick={() => (showDiff = false)}>Changes</button>
+      <button class="ghost tiny" class:active={showDiff} onclick={() => (showDiff = true)}>YAML</button>
+    </div>
+  {:else if compare && hasTextSource(compare.row.path)}
     <div class="switch">
       <button class="ghost tiny" class:active={!showDiff} onclick={() => (showDiff = false)}>Preview</button>
       <button class="ghost tiny" class:active={showDiff} onclick={() => (showDiff = true)}>Diff</button>
@@ -630,7 +648,17 @@
   </div>
 
   <div class="diff-pane">
-    {#if unrealCompare}
+    {#if unityCompare && !showDiff}
+      <UnityAssetView
+        path={unityCompare.row.path}
+        oldPath={unityCompare.row.oldPath}
+        kind={unityCompare.row.kind}
+        before={unityCompare.before}
+        after={unityCompare.after}
+        reloadKey={status}
+        actions={diffActions}
+      />
+    {:else if unrealCompare}
       <UnrealAssetView
         path={unrealCompare.row.path}
         oldPath={unrealCompare.row.oldPath}
@@ -650,7 +678,7 @@
         actions={diffActions}
       />
     {:else}
-      <DiffView {diff} loading={diffLoading} actions={compare ? diffActions : undefined} />
+      <DiffView {diff} loading={diffLoading} actions={compare || unityCompare ? diffActions : undefined} />
     {/if}
   </div>
 </div>

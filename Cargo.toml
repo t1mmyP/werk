@@ -17,6 +17,7 @@ werk-accounts = { path = "crates/werk-accounts" }
 werk-project = { path = "crates/werk-project" }
 werk-settings = { path = "crates/werk-settings" }
 werk-uasset = { path = "crates/werk-uasset" }
+werk-unity = { path = "crates/werk-unity" }
 
 [profile.release]
 lto = true

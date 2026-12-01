@@ -276,6 +276,60 @@ export interface AssetCompare {
   } | null;
 }
 
+/** One object in a Unity file (`--- !u!<classId> &<id>`). */
+export interface UnityObject {
+  /** Local file ID; `"meta"` for the single document of a `.meta` file. */
+  id: string;
+  classId: number | null;
+  class: string;
+  /** Placeholder for an object that lives in a prefab. */
+  stripped: boolean;
+  /** `m_Name`, or the name of the GameObject a component belongs to. */
+  name: string | null;
+}
+
+export interface UnityFile {
+  /** `Material`, `Scene`, `Prefab`, `TextureImporter`, … */
+  mainClass: string | null;
+  mainName: string | null;
+  /** `.meta` files: the asset's GUID. */
+  guid: string | null;
+  objects: UnityObject[];
+  warnings: string[];
+}
+
+export interface UnityPropertyChange {
+  /** `m_SavedProperties.m_Floats._Glossiness`. */
+  name: string;
+  /** null: not in that version. References are shown as asset paths. */
+  before: string | null;
+  after: string | null;
+  /** Rewritten by Unity while saving (float rounding, bookkeeping), not by a person. */
+  noise: boolean;
+}
+
+export interface UnityObjectDiff {
+  id: string;
+  class: string;
+  name: string | null;
+  /** null: exists in both versions. */
+  status: "added" | "removed" | "changed" | null;
+  stripped: boolean;
+  changes: UnityPropertyChange[];
+}
+
+export interface UnitySide {
+  info: UnityFile | null;
+  error: string | null;
+}
+
+export interface UnityCompare {
+  before: UnitySide | null;
+  after: UnitySide | null;
+  /** With only one version, every object is "added" (or "removed") with all its values. */
+  diff: { objects: UnityObjectDiff[]; guidChanged: boolean } | null;
+}
+
 export interface CommitDetails {
   commit: CommitInfo;
   files: ChangedFile[];
@@ -453,6 +507,9 @@ export const api = {
   /** Reads up to two versions of an Unreal asset; a null side did not exist. */
   unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
     invoke<AssetCompare>("unreal_asset", { before, after }),
+  /** Reads up to two versions of a Unity YAML file; a null side did not exist. */
+  unityAsset: (before: AssetSource | null, after: AssetSource | null) =>
+    invoke<UnityCompare>("unity_asset", { before, after }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),
