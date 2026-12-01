@@ -4,3 +4,6 @@
 /app/gen
 *.log
 .DS_Store
+
+# Worktrees Claude Code creates for parallel agents
+.claude/worktrees/
