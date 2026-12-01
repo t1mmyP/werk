@@ -55,6 +55,9 @@ pub struct Node {
     pub kind: NodeKind,
     pub title: String,
     pub subtitle: Option<String>,
+    /// Blueprint nodes the editor draws without a header: the symbol in
+    /// their body (`+`, `<`, `AND`, …), empty for conversion nodes.
+    pub compact: Option<String>,
     pub x: i32,
     pub y: i32,
     /// Comment boxes only.
@@ -274,6 +277,7 @@ pub(crate) fn material_graph(asset_class: Option<&str>, asset_name: Option<&str>
                     other => display(other),
                 }).unwrap_or_default(),
                 subtitle: None,
+                compact: None,
                 x,
                 y,
                 width: Some(prop_int(props, "SizeX").max(64)),
@@ -311,6 +315,7 @@ pub(crate) fn material_graph(asset_class: Option<&str>, asset_name: Option<&str>
             kind: NodeKind::Expression,
             title,
             subtitle,
+            compact: None,
             x,
             y,
             width: None,
@@ -340,6 +345,7 @@ pub(crate) fn material_graph(asset_class: Option<&str>, asset_name: Option<&str>
                 kind: NodeKind::Result,
                 title: asset_name.unwrap_or("Material").to_string(),
                 subtitle: None,
+                compact: None,
                 x: prop_int(mp, "EditorX"),
                 y: prop_int(mp, "EditorY"),
                 width: None,
@@ -672,6 +678,7 @@ fn blueprint_node(o: &Object, id: String) -> Node {
             kind: NodeKind::Comment,
             title: text("NodeComment").unwrap_or_default(),
             subtitle: None,
+            compact: None,
             x,
             y,
             width: Some(size("NodeWidth", 400)),
@@ -697,6 +704,7 @@ fn blueprint_node(o: &Object, id: String) -> Node {
         path: o.path.clone(),
         class: o.class.clone(),
         kind: NodeKind::Expression,
+        compact: blueprint_compact(&o.class, props),
         title,
         subtitle,
         x,
@@ -808,6 +816,55 @@ fn blueprint_title(class: &str, props: &[Property]) -> (String, Option<String>) 
             None => (words(cls), None),
         },
     }
+}
+
+/// The symbol of a node the editor draws compact (math operators,
+/// comparisons, conversions), from its function name.
+fn blueprint_compact(class: &str, props: &[Property]) -> Option<String> {
+    let cls = class.strip_prefix("K2Node_")?;
+    match cls {
+        "GetArrayItem" => return Some("GET".into()),
+        "CallFunction" | "CommutativeAssociativeBinaryOperator" | "PromotableOperator" | "CallArrayFunction" => {}
+        _ => return None,
+    }
+    let f = struct_field(props, "FunctionReference.MemberName")?;
+    let parent = struct_field(props, "FunctionReference.MemberParent").unwrap_or_default();
+    let op = f.split('_').next().unwrap_or(&f);
+    let sym = match op {
+        "Add" => "+",
+        "Subtract" => "-",
+        "Multiply" => "×",
+        "Divide" => "÷",
+        "Percent" => "%",
+        "Less" => "<",
+        "LessEqual" => "<=",
+        "Greater" => ">",
+        "GreaterEqual" => ">=",
+        "EqualEqual" => "==",
+        "NotEqual" => "!=",
+        "Not" => "NOT",
+        "Negate" => "-",
+        "BooleanAND" => "AND",
+        "BooleanOR" => "OR",
+        "BooleanXOR" => "XOR",
+        "BooleanNAND" => "NAND",
+        "BooleanNOR" => "NOR",
+        "And" => "&",
+        "Or" => "|",
+        "Xor" => "^",
+        "Abs" => "ABS",
+        "Sin" | "Cos" | "Tan" | "Asin" | "Acos" | "Atan" | "Sqrt" | "Exp" | "Loge" => return Some(op.to_uppercase()),
+        "FMin" | "Min" => "MIN",
+        "FMax" | "Max" => "MAX",
+        "Array" if f == "Array_Length" => "LENGTH",
+        "Array" if f == "Array_Get" => "GET",
+        // Conversions (`Conv_IntToDouble`, autocast nodes) draw as a small dot.
+        "Conv" => "",
+        _ => return None,
+    };
+    // Only library operators are compact, not member functions called `Add`.
+    let library = parent.is_empty() || parent.contains("Library") || cls != "CallFunction";
+    library.then(|| sym.to_string())
 }
 
 /// `Struct.Field` inside a struct property, e.g. `FunctionReference.MemberName`.
