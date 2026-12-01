@@ -78,7 +78,8 @@
     <div class="state">
       {#if status.state === "installed"}
         <Icon name="check" size={13} stroke={2.5} />
-        <span>Installed{status.matched?.version && !engine.version ? ` · ${status.matched.version}` : ""}</span>
+        <!-- Shows the build used when it differs (e.g. a newer TouchDesigner). -->
+        <span>Installed{status.matched?.version && status.matched.version !== engine.version ? ` · ${status.matched.version}` : ""}</span>
       {:else if status.state === "unknown"}
         <Icon name="alert" size={13} />
         <span>Installed – version not readable</span>
