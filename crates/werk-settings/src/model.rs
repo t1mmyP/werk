@@ -124,6 +124,10 @@ pub struct Defaults {
     /// Terminal opened in a project's folder (Ctrl+Alt+T).
     #[serde(default)]
     pub terminal: TerminalSetting,
+    /// Editor id ("vscode", "rider", …) for "Open in text editor" when a project
+    /// has none of its own. `None` = the first editor found.
+    #[serde(default)]
+    pub editor: Option<String>,
 }
 
 /// Which terminal "Open in terminal" starts.
@@ -169,6 +173,7 @@ impl Default for Defaults {
             private_repos: true,
             last_template_id: None,
             terminal: TerminalSetting::default(),
+            editor: None,
         }
     }
 }

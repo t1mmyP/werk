@@ -20,6 +20,12 @@
   overflow: auto;
   padding: 20px 28px 40px;
 }
+/* Panes without a list (General, Updates) put .pane-body straight into <main>,
+   which is not a flex container: give it the full height so it scrolls. */
+main > .pane-body {
+  height: 100%;
+  box-sizing: border-box;
+}
 .pane-body > .inner {
   max-width: 720px;
 }

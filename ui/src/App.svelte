@@ -116,6 +116,10 @@
         // Ctrl+Alt+T (Cmd+Alt+T on macOS) opens a terminal in the project folder.
         e.preventDefault();
         api.showProjectTerminal().catch((err) => showError(errorText(err)));
+      } else if (e.code === "KeyE" && !e.shiftKey && info && isCtrlAltChord(e)) {
+        // Ctrl+Alt+E (Cmd+Alt+E on macOS) opens the project folder in its text editor.
+        e.preventDefault();
+        api.showProjectEditor().catch((err) => showError(errorText(err)));
       }
     };
     window.addEventListener("keydown", onKey, true);

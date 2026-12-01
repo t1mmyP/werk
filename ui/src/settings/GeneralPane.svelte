@@ -1,13 +1,15 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
-  import { api, errorText, type Account, type AppSettings, type Environment } from "../lib/api";
+  import { api, errorText, type Account, type AppSettings, type EditorInfo, type Environment } from "../lib/api";
+  import EditorPicker from "../lib/EditorPicker.svelte";
   import { announceSettingsChanged, onSettingsChanged, settingsApi, type Defaults, type TerminalKind } from "../lib/settingsApi";
 
   let defaults = $state<Defaults | null>(null);
   let accounts = $state<Account[]>([]);
   let app = $state<AppSettings>({ githubClientId: null });
   let env = $state<Environment | null>(null);
+  let editors = $state<EditorInfo[] | null>(null);
   let message = $state<{ ok: boolean; text: string } | null>(null);
   let busy = $state(false);
 
@@ -39,6 +41,7 @@
   onMount(() => {
     load();
     api.environment().then((e) => (env = e));
+    api.listEditors().then((e) => (editors = e), () => (editors = []));
     // "Don't ask again" ticked in the main window while this pane is open.
     const onStorage = (e: StorageEvent) => {
       if (e.key === SKIP_DISCARD_CONFIRM_KEY) askDiscard = e.newValue !== "1";
@@ -138,6 +141,18 @@
         {/if}
       </div>
 
+      <div class="section">
+        <h3>Text editor</h3>
+        <p class="hint dim">
+          Ctrl+Alt+E opens the project folder in this editor. A project can pick its own in Project settings.
+        </p>
+        {#if editors}
+          <EditorPicker {editors} bind:value={defaults.editor} defaultLabel="Automatic" defaultEditor={editors[0] ?? null} />
+        {/if}
+        {#if editors && !editors.length}
+          <p class="hint dim">No editor found. werk. looks for VS Code, Cursor, Zed, Rider, Visual Studio, Sublime Text and more.</p>
+        {/if}
+      </div>
 
       <div class="section">
         <h3>Confirmations</h3>
@@ -146,6 +161,7 @@
         </label>
         <p class="hint dim">Turned off by "Don't ask again" in the discard dialog.</p>
       </div>
+
       <div class="section">
         <h3>GitHub sign-in</h3>
         <p class="hint dim">

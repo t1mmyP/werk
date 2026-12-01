@@ -416,8 +416,29 @@ export interface ProjectSettings {
   authorName: string | null;
   authorEmail: string | null;
   displayName: string | null;
+  /** Editor id for "Open in text editor"; null = the default from Settings > General. */
+  editor?: string | null;
   /** System git defaults were chosen on purpose (derived from accountId on save). */
   systemDefaults?: boolean;
+}
+
+/** A code / text editor installed on this machine. */
+export interface EditorInfo {
+  id: string;
+  name: string;
+  path: string;
+  /** The program's own icon as a data URL; missing when it could not be read. */
+  icon?: string;
+}
+
+let editorIconsPromise: Promise<Record<string, string>> | null = null;
+/** Icons of the installed editors, read once per window; never rejects. */
+export function editorIcons(): Promise<Record<string, string>> {
+  editorIconsPromise ??= api.editorIcons().catch(() => {
+    editorIconsPromise = null;
+    return {};
+  });
+  return editorIconsPromise;
 }
 
 export interface ProjectSettingsView {
@@ -536,6 +557,12 @@ export const api = {
   repoInfo: () => invoke<RepoInfo>("repo_info"),
   showProjectFolder: () => invoke<void>("show_project_folder"),
   showProjectTerminal: () => invoke<void>("show_project_terminal"),
+  showProjectEditor: () => invoke<void>("show_project_editor"),
+  /** Editor "Open in text editor" uses for the open project (null = none installed). */
+  projectEditor: () => invoke<EditorInfo | null>("project_editor"),
+  listEditors: () => invoke<EditorInfo[]>("list_editors"),
+  /** Editor id → icon data URL; cached per window (see `editorIcons`). */
+  editorIcons: () => invoke<Record<string, string>>("editor_icons"),
   status: () => invoke<StatusEntry[]>("status"),
   branches: () => invoke<BranchInfo[]>("branches"),
   /** worktree: the working tree has changes; adds a WORKTREE_ID row on top of HEAD. */

@@ -4,6 +4,7 @@
 //! (large status scans, network fetches) never freeze the window.
 
 mod clone;
+mod editor;
 mod home;
 mod new_project;
 mod project;
@@ -215,6 +216,58 @@ async fn show_project_terminal(state: State<'_, AppState>) -> CmdResult<()> {
     })
     .await
     .map_err(err)?
+}
+
+/// Editors installed on this machine (Settings > General, Project settings).
+#[tauri::command]
+async fn list_editors() -> CmdResult<Vec<editor::EditorInfo>> {
+    blocking(|| Ok(editor::detect())).await
+}
+
+/// Icons of the installed editors (editor id → PNG data URL). Separate from
+/// [`list_editors`] because reading them is slower; the UI shows names first.
+#[tauri::command]
+async fn editor_icons() -> CmdResult<std::collections::HashMap<String, String>> {
+    blocking(|| {
+        Ok(editor::with_icons(editor::detect()).into_iter().filter_map(|e| Some((e.id, e.icon?))).collect())
+    })
+    .await
+}
+
+/// The editor "Open in text editor" uses for the open project, `None` if none is installed.
+#[tauri::command]
+async fn project_editor(state: State<'_, AppState>) -> CmdResult<Option<editor::EditorInfo>> {
+    let path: PathBuf = current_repo(&state)?.components().collect();
+    let store = state.store.clone();
+    let settings = state.settings.clone();
+    blocking(move || resolve_editor(&store, &settings, &path)).await
+}
+
+/// Opens the open project's folder in its editor (Ctrl+Alt+E).
+#[tauri::command]
+async fn show_project_editor(state: State<'_, AppState>) -> CmdResult<()> {
+    let path: PathBuf = current_repo(&state)?.components().collect();
+    let store = state.store.clone();
+    let settings = state.settings.clone();
+    blocking(move || {
+        let found = resolve_editor(&store, &settings, &path)?.ok_or_else(|| {
+            "No text editor found. Install one (e.g. Visual Studio Code or Rider), then pick it in Settings > General."
+                .to_string()
+        })?;
+        editor::open(&found, &path)
+    })
+    .await
+}
+
+fn resolve_editor(
+    store: &Store,
+    settings: &werk_settings::SettingsStore,
+    path: &Path,
+) -> CmdResult<Option<editor::EditorInfo>> {
+    let repo = Repo::open(path).map_err(err)?;
+    let project = store.project(repo.workdir()).map_err(err)?.editor;
+    let default = settings.defaults().map_err(err)?.editor;
+    Ok(editor::resolve(&editor::detect(), project.as_deref(), default.as_deref()))
 }
 
 #[tauri::command]
@@ -626,6 +679,7 @@ async fn save_project_settings(
             author_name: clean(settings.author_name),
             author_email: clean(settings.author_email),
             display_name: clean(settings.display_name),
+            editor: clean(settings.editor),
         };
         let account = match &settings.account_id {
             Some(id) => Some(store.account(id).map_err(err)?),
@@ -674,6 +728,10 @@ pub fn run() {
             repo_info,
             show_project_folder,
             show_project_terminal,
+            show_project_editor,
+            project_editor,
+            list_editors,
+            editor_icons,
             status,
             branches,
             log,

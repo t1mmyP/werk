@@ -53,6 +53,8 @@ export interface Defaults {
   lastTemplateId: string | null;
   /** Terminal opened in the project folder (Ctrl+Alt+T). */
   terminal: TerminalSetting;
+  /** Editor id for "Open in text editor" when a project has none; null = first one found. */
+  editor: string | null;
 }
 
 export type TerminalKind = "system" | "powerShell" | "cmd" | "gitBash" | "wsl" | "custom";

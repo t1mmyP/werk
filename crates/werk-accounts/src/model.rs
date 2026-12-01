@@ -82,6 +82,10 @@ pub struct ProjectSettings {
     /// Optional display name for the project (defaults to the folder name).
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Editor id ("vscode", "rider", …) for "Open in text editor".
+    /// `None` = the default from Settings > General.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<String>,
     /// The user deliberately chose system git defaults (no account), so werk.
     /// must not assign one automatically when the project is opened.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
