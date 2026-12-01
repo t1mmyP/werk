@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     api,
     errorText,
@@ -33,9 +33,12 @@
   import ReleasesView from "./lib/ReleasesView.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
   import { dragRegion } from "./lib/window";
-  import { onSettingsChanged, settingsApi, type SettingsSection } from "./lib/settingsApi";
+  import { onSettingsChanged, onShowFirstBoot, settingsApi, type SettingsSection } from "./lib/settingsApi";
+  import FirstBoot from "./lib/onboarding/FirstBoot.svelte";
 
   const RECENT_KEY = "werk.recentRepos";
+  /** The start screen lists these; room for a whole projects folder found on first boot. */
+  const RECENT_MAX = 200;
 
   let env = $state<Environment | null>(null);
   let info = $state<RepoInfo | null>(null);
@@ -91,6 +94,17 @@
     dedupe(JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem("strata.recentRepos") ?? "[]")),
   );
 
+  // First boot: shown once. Installs from before it existed (projects already
+  // listed) count as set up. DEV builds can bring it back from Settings → General.
+  const FIRST_BOOT_KEY = "werk.firstBootDone";
+  if (!localStorage.getItem(FIRST_BOOT_KEY) && untrack(() => recent.length)) localStorage.setItem(FIRST_BOOT_KEY, "1");
+  let firstBoot = $state(!localStorage.getItem(FIRST_BOOT_KEY));
+
+  function closeFirstBoot() {
+    firstBoot = false;
+    localStorage.setItem(FIRST_BOOT_KEY, "1");
+  }
+
   const current = $derived(branches.find((b) => b.isHead));
   const changeCount = $derived(status.length);
 
@@ -128,7 +142,12 @@
     // From the clone window: list a finished clone, open it on request.
     const unCloned = onProjectCloned((path) => remember(path));
     const unOpen = onOpenProject((path) => openPath(path));
+    const unFirstBoot = onShowFirstBoot(() => {
+      closeRepo();
+      firstBoot = true;
+    });
     return () => {
+      unFirstBoot.then((f) => f());
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("keydown", onKey, true);
       unSettings.then((f) => f());
@@ -322,7 +341,13 @@
   });
 
   function remember(path: string) {
-    recent = dedupe([path, ...recent]).slice(0, 30);
+    recent = dedupe([path, ...recent]).slice(0, RECENT_MAX);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+  }
+
+  /** Projects found by the first-boot scan, after the ones already listed. */
+  function addProjects(paths: string[]) {
+    recent = dedupe([...recent, ...paths]).slice(0, RECENT_MAX);
     localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
   }
 
@@ -474,6 +499,10 @@
     await openPath(path);
   }
 </script>
+
+{#if firstBoot}
+  <FirstBoot {recent} onAdd={addProjects} onClose={closeFirstBoot} />
+{/if}
 
 {#if showNewProject}
   <NewProjectDialog onClose={() => (showNewProject = false)} onCreated={projectCreated} onAdded={remember} />

@@ -7,6 +7,7 @@ mod clone;
 mod editor;
 mod home;
 mod new_project;
+mod onboarding;
 mod project;
 mod settings;
 mod terminal;
@@ -816,6 +817,7 @@ pub fn run() {
             new_project::create_project,
             new_project::engine_presets,
             new_project::engine_preset_thumbnail,
+            onboarding::scan_git_repos,
             clone::open_clone_window,
             clone::account_repos,
             clone::clone_folder_name,

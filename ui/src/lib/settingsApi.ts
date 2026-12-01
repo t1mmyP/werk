@@ -134,6 +134,13 @@ export const PROGRAM_INFO: Record<EngineKind, { label: string; hint: string; exe
 export const CAN_CREATE = new Set(["github", "gitlab", "gitea", "bitbucket"]);
 export const CAN_INVITE = new Set(["github", "gitlab", "gitea"]);
 
+/** A git repository found in a folder (first-boot scan). */
+export interface FoundRepo {
+  path: string;
+  name: string;
+  origin: string | null;
+}
+
 export const settingsApi = {
   openSettings: (section?: SettingsSection) => invoke<void>("open_settings", { section }),
   programs: (scan = true) => invoke<Program[]>("list_programs", { scan }),
@@ -157,7 +164,19 @@ export const settingsApi = {
   enginePresetThumbnail: (kind: EngineKind, installationId: string | null, presetId: string) =>
     invoke<string | null>("engine_preset_thumbnail", { kind, installationId, presetId }),
   createProject: (request: NewProjectRequest) => invoke<NewProjectResult>("create_project", { request }),
+  scanGitRepos: (root: string) => invoke<FoundRepo[]>("scan_git_repos", { root }),
 };
+
+const FIRST_BOOT = "werk://show-first-boot";
+
+/** Asks the main window to show the first-boot screen again (DEV builds). */
+export function showFirstBoot() {
+  return emit(FIRST_BOOT);
+}
+
+export function onShowFirstBoot(cb: () => void): Promise<UnlistenFn> {
+  return listen(FIRST_BOOT, () => cb());
+}
 
 const CHANGED = "werk://settings-changed";
 

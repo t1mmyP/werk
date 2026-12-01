@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { api, errorText, type Account, type AppSettings, type EditorInfo, type Environment } from "../lib/api";
   import EditorPicker from "../lib/EditorPicker.svelte";
-  import { announceSettingsChanged, onSettingsChanged, settingsApi, type Defaults, type TerminalKind } from "../lib/settingsApi";
+  import { announceSettingsChanged, onSettingsChanged, settingsApi, showFirstBoot, type Defaults, type TerminalKind } from "../lib/settingsApi";
 
   let defaults = $state<Defaults | null>(null);
   let accounts = $state<Account[]>([]);
@@ -179,6 +179,14 @@
       </div>
     {/if}
     {#if message}<div class="msg" class:ok={message.ok}>{message.text}</div>{/if}
+
+    {#if env?.channel === "dev"}
+      <div class="section">
+        <h3>Developer</h3>
+        <p class="hint dim">Only in DEV builds. Shows the first-boot setup in the main window again.</p>
+        <button onclick={() => showFirstBoot()}>Show first-boot screen</button>
+      </div>
+    {/if}
 
     <div class="section env">
       <h3>Environment</h3>
