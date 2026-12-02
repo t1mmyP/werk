@@ -48,6 +48,8 @@ impl GitCli {
             // Never block on a terminal prompt; GUI credential helpers still work.
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_MERGE_AUTOEDIT", "no")
+            // Never wait for an editor (rebase --continue, revert, ...): keep git's message.
+            .env("GIT_EDITOR", "true")
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -284,6 +286,149 @@ impl GitCli {
     /// Re-applies the newest stash and drops it (kept by git when it conflicts).
     pub fn stash_pop(&self) -> Result<String> {
         self.run(&["stash", "pop"])
+    }
+
+    /// Re-applies `stash@{index}`; with `drop` removes it afterwards (git keeps
+    /// it when applying conflicts). `--index` is not used: restaging is rarely
+    /// what people want and makes conflicts more likely.
+    pub fn stash_apply(&self, index: usize, drop: bool) -> Result<String> {
+        let r = format!("stash@{{{index}}}");
+        self.run(&["stash", if drop { "pop" } else { "apply" }, &r])
+    }
+
+    pub fn stash_drop(&self, index: usize) -> Result<()> {
+        self.run(&["stash", "drop", &format!("stash@{{{index}}}")]).map(drop)
+    }
+
+    /// Merges `rev` (a branch, remote branch or commit) into the current branch.
+    pub fn merge(&self, rev: &str, no_ff: bool) -> Result<String> {
+        let mut args = vec!["merge", "--no-edit"];
+        if no_ff {
+            args.push("--no-ff");
+        }
+        args.push(rev);
+        self.run(&args)
+    }
+
+    /// Creates a commit that undoes commit `id`. A merge commit is reverted
+    /// against its first parent (the branch it was merged into).
+    pub fn revert(&self, id: &str, is_merge: bool) -> Result<String> {
+        let mut args = vec!["revert", "--no-edit"];
+        if is_merge {
+            args.extend(["-m", "1"]);
+        }
+        args.push(id);
+        self.run(&args)
+    }
+
+    /// Moves the current branch to `id`. `mode`: "soft" keeps changes staged,
+    /// "mixed" keeps them unstaged, "hard" throws them away.
+    pub fn reset(&self, id: &str, mode: &str) -> Result<()> {
+        let flag = match mode {
+            "soft" => "--soft",
+            "mixed" => "--mixed",
+            "hard" => "--hard",
+            other => return Err(Error::Other(format!("unknown reset mode: {other}"))),
+        };
+        self.run(&["reset", flag, id]).map(drop)
+    }
+
+    /// Writes `paths` as they are in commit `source` into the working tree
+    /// (not staged, so the change shows up in Changes like any other edit).
+    pub fn restore_from(&self, source: &str, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let src = format!("--source={source}");
+        self.run_with_paths(&["restore", &src, "--worktree"], paths).map(drop)
+    }
+
+    /// Takes one side of a conflict for `paths` (`side`: "ours" or "theirs").
+    pub fn checkout_side(&self, side: &str, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let flag = if side == "ours" { "--ours" } else { "--theirs" };
+        // `checkout` has --pathspec-from-file too, but `--` keeps it readable.
+        for chunk in paths.chunks(100) {
+            let mut args = vec!["checkout", flag, "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            self.run(&args)?;
+        }
+        Ok(())
+    }
+
+    /// Removes `paths` from the index and the disk (a conflict resolved by deleting).
+    pub fn remove(&self, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        self.run_with_paths(&["rm", "-f", "-q", "--ignore-unmatch"], paths).map(drop)
+    }
+
+    /// Finishes a merge / rebase / cherry-pick / revert after its conflicts are
+    /// resolved, keeping git's prepared message (no editor is opened).
+    pub fn continue_op(&self, what: &str) -> Result<String> {
+        if what == "merge" {
+            self.run(&["commit", "--no-edit"])
+        } else {
+            self.run(&[what, "--continue"])
+        }
+    }
+
+    // ---- remotes ------------------------------------------------------------
+
+    pub fn remote_add(&self, name: &str, url: &str) -> Result<()> {
+        self.run(&["remote", "add", "--", name, url]).map(drop)
+    }
+
+    pub fn remote_remove(&self, name: &str) -> Result<()> {
+        self.run(&["remote", "remove", name]).map(drop)
+    }
+
+    pub fn remote_rename(&self, old: &str, new: &str) -> Result<()> {
+        self.run(&["remote", "rename", old, new]).map(drop)
+    }
+
+    pub fn remote_set_url(&self, name: &str, url: &str) -> Result<()> {
+        self.run(&["remote", "set-url", "--", name, url]).map(drop)
+    }
+
+    /// Fetches a single remote.
+    pub fn fetch_remote(&self, name: &str) -> Result<String> {
+        self.run(&["fetch", "--prune", name])
+    }
+
+    /// Deletes `branch` on `remote`.
+    pub fn delete_remote_branch(&self, remote: &str, branch: &str) -> Result<String> {
+        self.run(&["push", "--delete", remote, &format!("refs/heads/{branch}")])
+    }
+
+    /// Pushes local `branch` to `remote_branch` on `remote`. `force` uses
+    /// `--force-with-lease`, which refuses when the remote has commits we have not seen.
+    pub fn push_to(
+        &self,
+        remote: &str,
+        branch: &str,
+        remote_branch: &str,
+        force: bool,
+        set_upstream: bool,
+        tags: bool,
+    ) -> Result<String> {
+        let mut args = vec!["push"];
+        if force {
+            args.push("--force-with-lease");
+        }
+        if set_upstream {
+            args.push("--set-upstream");
+        }
+        if tags {
+            args.push("--follow-tags");
+        }
+        let refspec = format!("refs/heads/{branch}:refs/heads/{remote_branch}");
+        args.push(remote);
+        args.push(&refspec);
+        self.run(&args)
     }
 
     /// Stops an unfinished merge / rebase / cherry-pick / revert (`what` is the

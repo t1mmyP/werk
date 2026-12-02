@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
   import {
     api,
     errorText,
@@ -16,8 +17,11 @@
     type HostIcon,
     type RemoteHost,
     type RepoInfo,
+    type ResetMode,
     type StatusEntry,
   } from "./api";
+  import ContextMenu, { menuAt, type MenuItem, type MenuState } from "./ContextMenu.svelte";
+  import Dialog from "./Dialog.svelte";
   import Avatar from "./Avatar.svelte";
   import DiffView from "./DiffView.svelte";
   import GraphCell from "./GraphCell.svelte";
@@ -36,6 +40,7 @@
     branches = [],
     remotes = [],
     canPush = false,
+    focus = null,
     onOpenChanges,
     onChanged,
     onError,
@@ -49,6 +54,8 @@
     remotes?: RemoteHost[];
     /** The repository has a remote, so new tags can be published. */
     canPush?: boolean;
+    /** A commit to select and scroll to (sidebar clicks); a new object reveals again. */
+    focus?: { id: string } | null;
     /** Clicking the "Uncommitted changes" row opens the Changes tab. */
     onOpenChanges: () => void;
     onChanged: () => Promise<void>;
@@ -318,6 +325,176 @@
     }
   }
 
+  // ---- Reveal a commit (from the sidebar) ----
+  $effect(() => {
+    const f = focus;
+    if (!f) return;
+    untrack(() => {
+      if (!rows.some((r) => r.commit.id === f.id)) return onError("That commit is not in the loaded history.");
+      selectCommit(f.id);
+      requestAnimationFrame(() => document.getElementById(`c-${f.id}`)?.scrollIntoView({ block: "center" }));
+    });
+  });
+
+  // ---- Context menus: commits and files ----
+
+  let menu = $state<MenuState>(null);
+  const copy = (text: string) => navigator.clipboard.writeText(text).catch((e) => onError(errorText(e)));
+
+  async function act(op: () => Promise<unknown>) {
+    try {
+      await op();
+    } catch (e) {
+      onError(errorText(e));
+    }
+    await onChanged();
+  }
+
+  function commitMenu(e: MouseEvent, c: CommitInfo) {
+    selectCommit(c.id);
+    const isHead = c.id === headId;
+    const branch = info.headBranch;
+    const parent = c.parents[0];
+    const items: MenuItem[] = [
+      { heading: `${c.shortId} ${c.summary}` },
+      { label: "New branch here…", icon: "branch", run: () => (branching = { from: c.id, short: c.shortId, name: "", busy: false }) },
+      { label: "Tag…", icon: "tag", run: startTag },
+      { separator: true },
+      {
+        label: "Revert commit…",
+        icon: "undo",
+        title: "Add a new commit that undoes this one; the history stays as it is",
+        disabled: !!info.state || info.isUnborn,
+        run: () => revertCommit(c),
+      },
+    ];
+    if (isHead && parent && !info.isDetached) {
+      items.push({
+        label: "Undo commit (keep changes)",
+        icon: "rewind",
+        hint: c.pushed ? "pushed" : undefined,
+        title: "Remove this commit from the branch; its changes go back to Staged",
+        disabled: !!info.state,
+        run: () => undoHead(c),
+      });
+    }
+    items.push({
+      label: branch ? `Reset "${branch}" to here…` : "Reset to here…",
+      icon: "rewind",
+      title: "Move the current branch to this commit",
+      disabled: isHead || !!info.state || info.isDetached,
+      run: () => (resetting = { id: c.id, short: c.shortId, summary: c.summary, mode: "mixed", busy: false }),
+    });
+    items.push(
+      { separator: true },
+      { label: "Copy commit id", icon: "copy", run: () => copy(c.id) },
+      { label: "Copy message", icon: "copy", run: () => copy(c.message.trim()) },
+    );
+    menu = menuAt(e, items);
+  }
+
+  function fileMenu(e: MouseEvent, path: string, kind: ChangeKind | null) {
+    const id = mode === "tree" ? treeCommit : selectedId;
+    if (!id) return;
+    const short = id === "HEAD" ? "HEAD" : id.slice(0, 7);
+    menu = menuAt(e, [
+      { heading: path },
+      {
+        label: `Restore as of ${short}`,
+        icon: "restore",
+        title: "Put the file back the way it was in this commit (shows up in Changes)",
+        disabled: kind === "deleted",
+        run: () => restore(id, path, false),
+      },
+      ...(mode === "changes" && kind
+        ? [
+            {
+              label: kind === "added" ? "Undo this change (delete the file)" : "Restore as before this commit",
+              icon: "undo" as const,
+              title: "Undo what this commit did to the file (shows up in Changes)",
+              run: () => restore(id, path, true),
+            },
+          ]
+        : []),
+      { separator: true },
+      { label: "File history", icon: "history", run: () => api.openFileHistory(path).catch((err) => onError(errorText(err))) },
+      { label: "Copy path", icon: "copy", run: () => copy(path) },
+    ]);
+  }
+
+  async function restore(id: string, path: string, before: boolean) {
+    const changed = status.some((s) => s.path === path);
+    if (changed) {
+      const ok = await ask(`"${path}" has uncommitted changes. Replace them with the restored version?`, {
+        title: "Restore file",
+        kind: "warning",
+        okLabel: "Replace",
+      });
+      if (!ok) return;
+    }
+    await act(() => api.restoreFiles(id, [path], before));
+  }
+
+  async function revertCommit(c: CommitInfo) {
+    const ok = await ask(
+      `Add a new commit that undoes "${c.summary}"?${status.length ? "\n\nYour uncommitted changes stay as they are; files the revert touches must not be changed." : ""}`,
+      { title: "Revert commit", okLabel: "Revert" },
+    );
+    if (ok) await act(() => api.revert(c.id));
+  }
+
+  async function undoHead(c: CommitInfo) {
+    if (c.pushed) {
+      const ok = await ask(
+        `"${c.summary}" is already on the remote. After undoing it you will need to force push, and others who pulled it keep it. Undo anyway?`,
+        { title: "Undo commit", kind: "warning", okLabel: "Undo commit" },
+      );
+      if (!ok) return;
+    }
+    await act(() => api.reset(c.parents[0], "soft"));
+  }
+
+  // ---- New branch and reset dialogs ----
+
+  let branching = $state<{ from: string; short: string; name: string; busy: boolean } | null>(null);
+
+  async function createBranch() {
+    const b = branching;
+    if (!b) return;
+    b.busy = true;
+    try {
+      await api.createBranch(b.name.trim(), b.from, true);
+      branching = null;
+    } catch (e) {
+      b.busy = false;
+      onError(errorText(e));
+    }
+    await onChanged();
+  }
+
+  let resetting = $state<{ id: string; short: string; summary: string; mode: ResetMode; busy: boolean } | null>(null);
+  const RESET_MODES: { mode: ResetMode; label: string; desc: string }[] = [
+    { mode: "soft", label: "Keep changes staged", desc: "The changes of the removed commits wait in Staged, ready to commit again." },
+    { mode: "mixed", label: "Keep changes unstaged", desc: "The changes of the removed commits stay in your files, not staged." },
+    { mode: "hard", label: "Discard everything", desc: "Files are set to this commit. Uncommitted changes are lost too." },
+  ];
+  /** Resetting moves away from pushed commits: the branch would need a force push. */
+  const resetLosesPushed = $derived(!!resetting && !!current?.upstream && rows.find((r) => r.commit.id === headId)?.commit.pushed === true);
+
+  async function doReset() {
+    const r = resetting;
+    if (!r) return;
+    r.busy = true;
+    try {
+      await api.reset(r.id, r.mode);
+      resetting = null;
+    } catch (e) {
+      r.busy = false;
+      onError(errorText(e));
+    }
+    await onChanged();
+  }
+
   function onKey(e: KeyboardEvent) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
@@ -366,6 +543,53 @@
     </span>
   {/if}
 {/snippet}
+
+{#if menu}
+  <ContextMenu {menu} onClose={() => (menu = null)} />
+{/if}
+
+{#if branching}
+  <Dialog
+    title="New branch"
+    icon="branch"
+    submitLabel="Create & check out"
+    busy={branching.busy}
+    canSubmit={!!branching.name.trim()}
+    onSubmit={createBranch}
+    onClose={() => (branching = null)}
+  >
+    <p>Starts at commit <span class="mono">{branching.short}</span>.</p>
+    <label class="field"><span>Name</span><input bind:value={branching.name} placeholder="feature/new-level" spellcheck="false" /></label>
+  </Dialog>
+{/if}
+
+{#if resetting}
+  <Dialog
+    title={info.headBranch ? `Reset "${info.headBranch}"` : "Reset"}
+    icon="rewind"
+    tone={resetting.mode === "hard" || resetLosesPushed ? "danger" : "warn"}
+    submitLabel="Reset"
+    submitDanger={resetting.mode === "hard"}
+    busy={resetting.busy}
+    width={520}
+    onSubmit={doReset}
+    onClose={() => (resetting = null)}
+  >
+    <p>
+      Move <strong>{info.headBranch}</strong> back to <span class="mono">{resetting.short}</span> “{resetting.summary}”.
+      Commits after it are no longer on the branch.
+    </p>
+    {#each RESET_MODES as m (m.mode)}
+      <label class="check">
+        <input type="radio" name="reset-mode" value={m.mode} bind:group={resetting.mode} />
+        <span>{m.label}<small>{m.desc}</small></span>
+      </label>
+    {/each}
+    {#if resetLosesPushed}
+      <span class="note warn-note">Some of these commits are already pushed. To change the remote too you would need to force push, and people who pulled them keep them.</span>
+    {/if}
+  </Dialog>
+{/if}
 
 <div class="history">
   <div class="local-bar">
@@ -447,11 +671,7 @@
           aria-selected={row.commit.id === selectedId}
           tabindex="-1"
           onclick={() => selectCommit(row.commit.id)}
-          oncontextmenu={(e) => {
-            e.preventDefault();
-            selectCommit(row.commit.id);
-            startTag();
-          }}
+          oncontextmenu={(e) => commitMenu(e, row.commit)}
           onkeydown={() => {}}
         >
           <span class="push-dot" title={row.commit.pushed ? undefined : "Not pushed yet"}></span>
@@ -562,7 +782,14 @@
             {#if mode === "changes"}
               <ul class="files">
                 {#each details?.files ?? [] as f (f.path)}
-                  <li class:selected={f.path === selectedFile} onclick={() => selectFile(f.path)}>
+                  <li
+                    class:selected={f.path === selectedFile}
+                    onclick={() => selectFile(f.path)}
+                    oncontextmenu={(e) => {
+                      selectFile(f.path);
+                      fileMenu(e, f.path, f.kind);
+                    }}
+                  >
                     <span class="kind kind-{f.kind}">{KIND_LETTER[f.kind]}</span>
                     <span class="path" title={f.path}>{f.path}</span>
                   </li>
@@ -577,6 +804,10 @@
                 selected={treeFile}
                 bind:expanded={treeExpanded}
                 onSelect={openTreeFile}
+                onContextMenu={(e, path) => {
+                  openTreeFile(path);
+                  fileMenu(e, path, null);
+                }}
                 {onError}
               />
             {/if}
@@ -617,6 +848,9 @@
 </div>
 
 <style>
+  .warn-note {
+    color: var(--modified) !important;
+  }
   .history {
     display: flex;
     flex-direction: column;

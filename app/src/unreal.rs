@@ -7,7 +7,7 @@ use tauri::State;
 use werk_git::Repo;
 use werk_uasset::{AssetDiff, AssetInfo};
 
-use crate::{with_repo, AppState, CmdResult};
+use crate::{with_repo_at, AppState, CmdResult};
 
 /// Where one version of the asset comes from.
 #[derive(Deserialize)]
@@ -61,8 +61,9 @@ pub async fn unreal_asset(
     state: State<'_, AppState>,
     before: Option<AssetSource>,
     after: Option<AssetSource>,
+    repo: Option<String>,
 ) -> CmdResult<AssetCompare> {
-    with_repo(state, move |repo| {
+    with_repo_at(state, repo, move |repo| {
         let before = before.map(|s| load(repo, &s));
         let after = after.map(|s| load(repo, &s));
         let readable = |s: &Option<AssetSide>| s.as_ref().map_or(true, |s| s.info.is_some());

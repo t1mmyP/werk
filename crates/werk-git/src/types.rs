@@ -39,6 +39,20 @@ pub struct StatusEntry {
     pub staged: Option<ChangeKind>,
     /// Change between the index and the working tree.
     pub unstaged: Option<ChangeKind>,
+    /// For conflicted files: which sides still have the file.
+    pub conflict: Option<ConflictSides>,
+}
+
+/// Which versions of a conflicted file exist (git's index stages 1-3).
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictSides {
+    /// The common ancestor had the file.
+    pub base: bool,
+    /// Stage 2: the current branch (HEAD) side.
+    pub ours: bool,
+    /// Stage 3: the side being merged in (or the stash / replayed commit).
+    pub theirs: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -211,4 +225,53 @@ pub struct FileContent {
     pub truncated: bool,
     /// UTF-8 (lossy) text, `None` for binary files.
     pub text: Option<String>,
+}
+
+/// One entry of `git stash list`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashInfo {
+    /// Position in the stash list (`stash@{index}`), newest first.
+    pub index: usize,
+    /// Commit id of the stash.
+    pub id: String,
+    /// The message, without git's "On <branch>: " prefix.
+    pub message: String,
+    /// Branch the stash was made on, if git recorded it.
+    pub branch: Option<String>,
+    /// Seconds since the epoch.
+    pub time: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteInfo {
+    pub name: String,
+    pub url: String,
+    /// Only set when it differs from `url`.
+    pub push_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagInfo {
+    pub name: String,
+    /// The commit the tag points at.
+    pub target: String,
+    /// Annotation of an annotated tag.
+    pub message: Option<String>,
+    /// Commit (or tag) time, seconds since the epoch.
+    pub time: i64,
+}
+
+/// One commit in the history of a single file.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileLogEntry {
+    pub commit: CommitInfo,
+    /// The file's path in this commit (it may have been renamed since).
+    pub path: String,
+    /// Its path before this commit, when the commit renamed it.
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
 }
