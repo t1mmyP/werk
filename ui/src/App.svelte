@@ -11,10 +11,14 @@
     type Environment,
     type GraphRow,
     type RemoteHost,
+    type RemoteInfo,
     type RepoInfo,
+    type StashInfo,
     type StatusEntry,
+    type TagInfo,
     type TrackerKind,
   } from "./lib/api";
+  import PushDialog, { type PushOptions } from "./lib/PushDialog.svelte";
   import ChangesView from "./lib/ChangesView.svelte";
   import GitErrorDialog, { type ProblemAction } from "./lib/GitErrorDialog.svelte";
   import { parseGitError, type GitProblem } from "./lib/gitErrors";
@@ -45,6 +49,18 @@
   let status = $state<StatusEntry[]>([]);
   let branches = $state<BranchInfo[]>([]);
   let rows = $state<GraphRow[]>([]);
+  let tags = $state<TagInfo[]>([]);
+  let stashes = $state<StashInfo[]>([]);
+  /** Remotes with their URLs (sidebar, push dialog). */
+  let remoteList = $state<RemoteInfo[]>([]);
+  /** The push dialog: which branch, and whether "Force push" starts ticked. */
+  let pushing = $state<{ branch: string; force: boolean } | null>(null);
+  /** Commit the History tab should select (sidebar clicks); a new object reveals again. */
+  let historyFocus = $state<{ id: string } | null>(null);
+  /** Branch picked in the sidebar or on a History label (full ref name, e.g. "main" or "origin/main"). */
+  let selectedBranch = $state<string | null>(null);
+  /** Cleared once the branch is gone (deleted, renamed, pruned on fetch). */
+  const activeBranch = $derived(selectedBranch && branches.some((b) => b.name === selectedBranch) ? selectedBranch : null);
   /** The project's remotes with their host icon (history labels and header). */
   let remotes = $state<RemoteHost[]>([]);
   let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "releases" | "settings">("home");
@@ -309,6 +325,12 @@
         break;
       case "push-rejected":
         out.push({
+          label: "Force push…",
+          danger: true,
+          title: "Overwrite the remote branch with yours (e.g. after amending a pushed commit)",
+          run: () => openPush(true),
+        });
+        out.push({
           label: "Pull, then push",
           primary: true,
           run: async () => {
@@ -340,6 +362,32 @@
     }));
   });
 
+  /** Opens the push dialog for `branch` (default: the current branch). */
+  function openPush(force = false, branch?: string) {
+    const name = branch ?? current?.name ?? info?.headBranch;
+    if (name) pushing = { branch: name, force };
+  }
+
+  function push(o: PushOptions) {
+    pushing = null;
+    network(o.force ? "Force push" : "Push", () => api.pushTo(o));
+  }
+
+  function revealCommit(id: string) {
+    tab = "history";
+    historyFocus = { id };
+  }
+
+  /**
+   * Selects a branch (null: none). From the sidebar its newest commit is revealed
+   * in the History tab; History labels select their row themselves.
+   */
+  function selectBranch(name: string | null, reveal = true) {
+    selectedBranch = name;
+    const target = name ? branches.find((b) => b.name === name)?.target : null;
+    if (reveal && target) revealCommit(target);
+  }
+
   function remember(path: string) {
     recent = dedupe([path, ...recent]).slice(0, RECENT_MAX);
     localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
@@ -362,11 +410,22 @@
       // dirty. Guess from the last status so the reads stay parallel, and ask
       // again only when that guess turned out wrong.
       const wasDirty = status.length > 0;
-      const [i, s, b, l] = await Promise.all([api.repoInfo(), api.status(), api.branches(), api.log(undefined, wasDirty)]);
+      const [i, s, b, l, t, st, rl] = await Promise.all([
+        api.repoInfo(),
+        api.status(),
+        api.branches(),
+        api.log(undefined, wasDirty),
+        api.listTags().catch(() => []),
+        api.stashList().catch(() => []),
+        api.listRemotes().catch(() => []),
+      ]);
       const dirty = s.length > 0;
       info = i;
       status = s;
       branches = b;
+      tags = t;
+      stashes = st;
+      remoteList = rl;
       rows = dirty === wasDirty ? l : await api.log(undefined, dirty);
     } catch (e) {
       showError(errorText(e));
@@ -467,10 +526,16 @@
     info = null;
     problem = null;
     reveal = null;
+    selectedBranch = null;
     activity = null;
     status = [];
     branches = [];
     rows = [];
+    tags = [];
+    stashes = [];
+    remoteList = [];
+    pushing = null;
+    historyFocus = null;
     projectAccount = null;
     remotes = [];
     displayName = null;
@@ -562,10 +627,10 @@
         </button>
         <button
           title={current?.ahead ? `Push ${current.ahead} commit(s) to the remote` : "Push – upload your commits"}
-          disabled={!!busy || !info.remotes.length || info.isUnborn}
-          onclick={() => network("Push", api.push)}
+          disabled={!!busy || !info.remotes.length || info.isUnborn || info.isDetached}
+          onclick={() => openPush()}
         >
-          <span class="ico" class:bob-up={busy === "Push"}><Icon name="push" size={15} /></span>
+          <span class="ico" class:bob-up={busy === "Push" || busy === "Force push"}><Icon name="push" size={15} /></span>
           Push
           {#if current?.ahead}<span class="badge strong">{current.ahead}</span>{/if}
         </button>
@@ -581,9 +646,16 @@
         {displayName}
         {projectIcon}
         {branches}
+        {tags}
+        {stashes}
+        remotes={remoteList}
         onChanged={refresh}
         onError={showError}
         onManagePrograms={() => openSettings("programs")}
+        onReveal={revealCommit}
+        selectedBranch={activeBranch}
+        onSelectBranch={selectBranch}
+        onPush={(b) => openPush(false, b)}
       />
       <main>
         {#if tab === "home"}
@@ -598,6 +670,9 @@
             {branches}
             {remotes}
             canPush={info.remotes.length > 0}
+            focus={historyFocus}
+            selectedBranch={activeBranch}
+            onSelectBranch={(name) => selectBranch(name, false)}
             onOpenChanges={() => (tab = "changes")}
             onChanged={refresh}
             onError={showError}
@@ -619,6 +694,17 @@
     </div>
 
     <StatusBar {info} {current} account={projectAccount} {activity} onAccount={() => (tab = "settings")} />
+
+    {#if pushing}
+      <PushDialog
+        {branches}
+        remotes={remoteList}
+        branch={pushing.branch}
+        force={pushing.force}
+        onPush={push}
+        onClose={() => (pushing = null)}
+      />
+    {/if}
 
     {#if problem}
       <GitErrorDialog

@@ -128,17 +128,20 @@ impl Repo {
             .renames_head_to_index(true)
             .include_ignored(false);
         let statuses = self.inner.statuses(Some(&mut opts))?;
+        let sides = self.conflict_sides().unwrap_or_default();
         let mut out = Vec::with_capacity(statuses.len());
         for entry in statuses.iter() {
             let s = entry.status();
             let path = entry.path().unwrap_or_default().to_string();
 
             if s.contains(Status::CONFLICTED) {
+                let conflict = sides.get(&path).copied();
                 out.push(StatusEntry {
                     path,
                     old_path: None,
                     staged: None,
                     unstaged: Some(ChangeKind::Conflicted),
+                    conflict,
                 });
                 continue;
             }
@@ -174,10 +177,31 @@ impl Repo {
                 None
             };
             if staged.is_some() || unstaged.is_some() {
-                out.push(StatusEntry { path, old_path, staged, unstaged });
+                out.push(StatusEntry { path, old_path, staged, unstaged, conflict: None });
             }
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    /// For every conflicted path, which index stages (base / ours / theirs) exist.
+    fn conflict_sides(&self) -> Result<HashMap<String, ConflictSides>> {
+        let mut index = self.inner.index()?;
+        // libgit2 caches the index; the git CLI may have changed it since.
+        index.read(true)?;
+        let mut out = HashMap::new();
+        if !index.has_conflicts() {
+            return Ok(out);
+        }
+        for c in index.conflicts()? {
+            let c = c?;
+            let Some(entry) = c.our.as_ref().or(c.their.as_ref()).or(c.ancestor.as_ref()) else { continue };
+            let path = String::from_utf8_lossy(&entry.path).into_owned();
+            out.insert(
+                path,
+                ConflictSides { base: c.ancestor.is_some(), ours: c.our.is_some(), theirs: c.their.is_some() },
+            );
+        }
         Ok(out)
     }
 
@@ -574,6 +598,257 @@ impl Repo {
         self.cli().push(Some((remote, &branch)))
     }
 
+    /// Pushes `branch` to `remote_branch` on `remote` (see [`GitCli::push_to`]).
+    pub fn push_to(
+        &self,
+        remote: &str,
+        branch: &str,
+        remote_branch: &str,
+        force: bool,
+        set_upstream: bool,
+        tags: bool,
+    ) -> Result<String> {
+        if remote.trim().is_empty() || branch.trim().is_empty() || remote_branch.trim().is_empty() {
+            return Err(Error::Other("remote and branch must not be empty".into()));
+        }
+        self.cli().push_to(remote, branch, remote_branch.trim(), force, set_upstream, tags)
+    }
+
+    // ---- stashes ------------------------------------------------------------
+
+    /// The stash list, newest first.
+    pub fn stashes(&self) -> Result<Vec<StashInfo>> {
+        // %gs: reflog subject, "On main: message" or "WIP on main: abc1234 subject".
+        let out = self.cli().run(&["stash", "list", "--format=%H%x1f%ct%x1f%gs"])?;
+        Ok(out
+            .lines()
+            .filter(|l| !l.is_empty())
+            .enumerate()
+            .filter_map(|(index, line)| {
+                let mut parts = line.splitn(3, '\x1f');
+                let id = parts.next()?.to_string();
+                let time = parts.next()?.parse().unwrap_or(0);
+                let subject = parts.next().unwrap_or_default();
+                let (branch, message) = parse_stash_subject(subject);
+                Some(StashInfo { index, id, message, branch, time })
+            })
+            .collect())
+    }
+
+    /// Stashes the changes to `paths` (everything when empty), untracked files included.
+    pub fn stash_push(&self, message: &str, paths: &[String]) -> Result<()> {
+        if self.status()?.is_empty() {
+            return Err(Error::Other("there are no changes to stash".into()));
+        }
+        self.cli().stash_push(message.trim(), paths)
+    }
+
+    // ---- remotes and tags ---------------------------------------------------
+
+    pub fn remotes_info(&self) -> Result<Vec<RemoteInfo>> {
+        let mut out = Vec::new();
+        for name in self.inner.remotes()?.iter().flatten() {
+            let Ok(r) = self.inner.find_remote(name) else { continue };
+            let url = r.url().unwrap_or_default().to_string();
+            let push_url = r.pushurl().map(String::from).filter(|p| *p != url);
+            out.push(RemoteInfo { name: name.to_string(), url, push_url });
+        }
+        Ok(out)
+    }
+
+    /// All tags, newest first.
+    pub fn tags(&self) -> Result<Vec<TagInfo>> {
+        let repo = &self.inner;
+        let mut out = Vec::new();
+        for name in repo.tag_names(None)?.iter().flatten() {
+            let Ok(obj) = repo.revparse_single(&format!("refs/tags/{name}")) else { continue };
+            let Ok(commit) = obj.peel_to_commit() else { continue };
+            let (message, time) = match obj.as_tag() {
+                Some(t) => (
+                    t.message().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()),
+                    t.tagger().map(|s| s.when().seconds()).unwrap_or_else(|| commit.time().seconds()),
+                ),
+                None => (None, commit.time().seconds()),
+            };
+            out.push(TagInfo { name: name.to_string(), target: commit.id().to_string(), message, time });
+        }
+        out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.name.cmp(&b.name)));
+        Ok(out)
+    }
+
+    // ---- merge, revert, reset, restore --------------------------------------
+
+    /// Merges a branch (local or remote) or commit into the current branch.
+    pub fn merge(&self, rev: &str, no_ff: bool) -> Result<String> {
+        if self.inner.head_detached().unwrap_or(false) {
+            return Err(Error::Other("switch to a branch before merging into it".into()));
+        }
+        self.cli().merge(rev, no_ff)
+    }
+
+    /// Creates a new commit that undoes commit `id`.
+    pub fn revert(&self, id: &str) -> Result<String> {
+        let commit = self.resolve_commit(id)?;
+        self.cli().revert(&commit.id().to_string(), commit.parent_count() > 1)
+    }
+
+    /// Moves the current branch to `id` (`mode`: "soft", "mixed" or "hard").
+    pub fn reset(&self, id: &str, mode: &str) -> Result<()> {
+        let commit = self.resolve_commit(id)?;
+        self.cli().reset(&commit.id().to_string(), mode)
+    }
+
+    /// Puts `paths` back the way they were in commit `id` (or, with `before`,
+    /// in its first parent: the change that commit made is undone). The result
+    /// is an ordinary unstaged change.
+    pub fn restore_files(&self, id: &str, paths: &[String], before: bool) -> Result<()> {
+        let commit = self.resolve_commit(id)?;
+        let source = if before {
+            match commit.parent_ids().next() {
+                Some(p) => p.to_string(),
+                // Before the first commit nothing existed: delete the files.
+                None => {
+                    let existing: Vec<String> =
+                        paths.iter().filter(|p| self.workdir.join(p).exists()).cloned().collect();
+                    for p in &existing {
+                        std::fs::remove_file(self.workdir.join(p))?;
+                    }
+                    return Ok(());
+                }
+            }
+        } else {
+            commit.id().to_string()
+        };
+        let tree = self.resolve_commit(&source)?.tree()?;
+        // Files the source did not have are deleted, like git restore does for tracked ones.
+        let (present, missing): (Vec<String>, Vec<String>) =
+            paths.iter().cloned().partition(|p| tree.get_path(Path::new(p)).is_ok());
+        self.cli().restore_from(&source, &present)?;
+        for p in &missing {
+            let full = self.workdir.join(p);
+            if full.is_file() {
+                std::fs::remove_file(full)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Like [`Self::restore_files`] for one file that was called `from` back
+    /// then and is called `to` now (renamed since): the old content is written
+    /// to the current name.
+    pub fn restore_file_as(&self, id: &str, from: &str, to: &str, before: bool) -> Result<()> {
+        if from == to {
+            return self.restore_files(id, &[to.to_string()], before);
+        }
+        let old = self.workdir.join(from);
+        if old.exists() {
+            return Err(Error::Other(format!("\"{from}\" exists again; restore it from the History tab instead")));
+        }
+        self.restore_files(id, &[from.to_string()], before)?;
+        let new = self.workdir.join(to);
+        if old.is_file() {
+            if let Some(dir) = new.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::rename(&old, &new)?;
+        } else if new.is_file() {
+            // The version restored did not have the file.
+            std::fs::remove_file(&new)?;
+        }
+        Ok(())
+    }
+
+    // ---- conflicts ----------------------------------------------------------
+
+    /// Resolves conflicts by taking one whole version of each file: `"mine"`
+    /// (what you had) or `"theirs"` (what came in). Which git side that is
+    /// depends on the operation: in a rebase or when a stash is re-applied,
+    /// "yours" is git's `--theirs`. A side without the file resolves by deleting it.
+    pub fn resolve_conflicts(&self, paths: &[String], keep: &str) -> Result<()> {
+        let mine_is_ours = !matches!(self.info()?.state.as_deref(), Some("rebase") | None);
+        let ours = match keep {
+            "mine" => mine_is_ours,
+            "theirs" => !mine_is_ours,
+            other => return Err(Error::Other(format!("unknown side: {other}"))),
+        };
+        let sides = self.conflict_sides()?;
+        let (mut take, mut delete) = (Vec::new(), Vec::new());
+        for p in paths {
+            let Some(s) = sides.get(p) else { continue };
+            if if ours { s.ours } else { s.theirs } {
+                take.push(p.clone());
+            } else {
+                delete.push(p.clone());
+            }
+        }
+        let cli = self.cli();
+        cli.checkout_side(if ours { "ours" } else { "theirs" }, &take)?;
+        cli.stage(&take)?;
+        cli.remove(&delete)
+    }
+
+    /// Finishes the merge / rebase / cherry-pick / revert in progress once no
+    /// conflicts are left.
+    pub fn continue_operation(&self) -> Result<String> {
+        let what = match self.info()?.state.as_deref() {
+            Some(s @ ("merge" | "rebase" | "cherry-pick" | "revert")) => s.to_string(),
+            _ => return Err(Error::Other("no merge or rebase is in progress".into())),
+        };
+        if !self.conflict_sides()?.is_empty() {
+            return Err(Error::Other("resolve all conflicts first".into()));
+        }
+        self.cli().continue_op(&what)
+    }
+
+    // ---- history of one file ------------------------------------------------
+
+    /// Commits that changed `path`, newest first, following renames.
+    pub fn file_log(&self, path: &str, limit: usize) -> Result<Vec<FileLogEntry>> {
+        if self.inner.head().is_err() {
+            return Ok(vec![]);
+        }
+        let max = format!("--max-count={limit}");
+        let out = self.cli().run(&[
+            "log",
+            "--follow",
+            "-M",
+            &max,
+            "--format=%x1e%H",
+            "--name-status",
+            "--",
+            path,
+        ])?;
+        let labels = self.ref_labels()?;
+        let unpushed = self.unpushed()?;
+        let mut entries = Vec::new();
+        for record in out.split('\x1e').filter(|r| !r.trim().is_empty()) {
+            let mut lines = record.lines().filter(|l| !l.trim().is_empty());
+            let Some(id) = lines.next().map(str::trim) else { continue };
+            let Ok(oid) = Oid::from_str(id) else { continue };
+            let Ok(commit) = self.inner.find_commit(oid) else { continue };
+            // "M\tpath", "A\tpath", "R087\told\tnew", ...
+            let (kind, file, old) = match lines.next().map(|l| l.split('\t').collect::<Vec<_>>()) {
+                Some(f) if f.len() >= 3 && (f[0].starts_with('R') || f[0].starts_with('C')) => {
+                    (ChangeKind::Renamed, f[2].to_string(), Some(f[1].to_string()))
+                }
+                Some(f) if f.len() >= 2 => {
+                    let kind = match f[0].chars().next() {
+                        Some('A') => ChangeKind::Added,
+                        Some('D') => ChangeKind::Deleted,
+                        Some('T') => ChangeKind::Typechange,
+                        _ => ChangeKind::Modified,
+                    };
+                    (kind, f[1].to_string(), None)
+                }
+                _ => (ChangeKind::Modified, path.to_string(), None),
+            };
+            let mut info = self.commit_info(&commit, &labels);
+            info.pushed = !unpushed.contains(&oid);
+            entries.push(FileLogEntry { commit: info, path: file, old_path: old, kind });
+        }
+        Ok(entries)
+    }
+
     /// Diff of a single file in the working copy, either staged (HEAD -> index)
     /// or unstaged (index -> working tree, including untracked files).
     pub fn working_file_diff(&self, path: &str, staged: bool) -> Result<Option<FileDiff>> {
@@ -589,6 +864,19 @@ impl Repo {
         };
         Ok(diff::file_diffs(&diff)?.into_iter().next())
     }
+}
+
+/// Splits a stash reflog subject into branch and message:
+/// "On main: msg" -> (main, "msg"); "WIP on main: abc1234 subject" -> (main, "abc1234 subject").
+fn parse_stash_subject(subject: &str) -> (Option<String>, String) {
+    for prefix in ["WIP on ", "On "] {
+        if let Some(rest) = subject.strip_prefix(prefix) {
+            if let Some((branch, msg)) = rest.split_once(": ") {
+                return (Some(branch.to_string()), msg.to_string());
+            }
+        }
+    }
+    (None, subject.to_string())
 }
 
 /// The pseudo commit for the uncommitted changes, child of HEAD.

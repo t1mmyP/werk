@@ -5,6 +5,7 @@
 
 mod clone;
 mod editor;
+mod file_history;
 mod home;
 mod new_project;
 mod onboarding;
@@ -23,7 +24,8 @@ use serde::Serialize;
 use werk_accounts::oauth::{self, DeviceCode, PollResult};
 use werk_accounts::{Account, AppSettings, ProjectSettings, Provider, Store, VerifiedIdentity};
 use werk_git::{
-    BranchInfo, CommitDetails, FileContent, FileDiff, GraphRow, Repo, RepoInfo, StatusEntry, TreeEntry,
+    BranchInfo, CommitDetails, FileContent, FileDiff, FileLogEntry, GraphRow, RemoteInfo, Repo, RepoInfo,
+    StashInfo, StatusEntry, TagInfo, TreeEntry,
 };
 use tauri::{Manager, State};
 
@@ -66,6 +68,25 @@ where
     tauri::async_runtime::spawn_blocking(move || {
         let _busy = updater::GitBusy::start();
         let repo = open_with_auth(&store, &path)?;
+        f(&repo).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Like [`with_repo`], but for the repository at `repo` when given. Windows
+/// bound to one project (file history) pass it, so they keep working when the
+/// main window opens another project.
+async fn with_repo_at<T, F>(state: State<'_, AppState>, repo: Option<String>, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Repo) -> werk_git::Result<T> + Send + 'static,
+{
+    let Some(path) = repo else { return with_repo(state, f).await };
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _busy = updater::GitBusy::start();
+        let repo = open_with_auth(&store, Path::new(&path))?;
         f(&repo).map_err(err)
     })
     .await
@@ -300,8 +321,9 @@ async fn commit_file_diff(
     state: State<'_, AppState>,
     id: String,
     path: String,
+    repo: Option<String>,
 ) -> CmdResult<Option<FileDiff>> {
-    with_repo(state, move |r| r.commit_file_diff(&id, &path)).await
+    with_repo_at(state, repo, move |r| r.commit_file_diff(&id, &path)).await
 }
 
 #[tauri::command]
@@ -318,8 +340,9 @@ async fn commit_file_content(
     state: State<'_, AppState>,
     id: String,
     path: String,
+    repo: Option<String>,
 ) -> CmdResult<FileContent> {
-    with_repo(state, move |r| r.commit_file_content(&id, &path)).await
+    with_repo_at(state, repo, move |r| r.commit_file_content(&id, &path)).await
 }
 
 /// Raw file bytes for previews, sent as a binary IPC response (an ArrayBuffer in JS).
@@ -328,8 +351,9 @@ async fn commit_file_bytes(
     state: State<'_, AppState>,
     id: String,
     path: String,
+    repo: Option<String>,
 ) -> CmdResult<tauri::ipc::Response> {
-    let bytes = with_repo(state, move |r| r.commit_file_bytes(&id, &path)).await?;
+    let bytes = with_repo_at(state, repo, move |r| r.commit_file_bytes(&id, &path)).await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -368,10 +392,166 @@ async fn discard(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<()
     with_repo(state, move |r| r.discard(&paths)).await
 }
 
-/// Stashes local changes (only `paths` when given) so an operation git refused can run.
+/// Stashes local changes (only `paths` when given), untracked files included.
 #[tauri::command]
 async fn stash_push(state: State<'_, AppState>, paths: Vec<String>, message: String) -> CmdResult<()> {
-    with_repo(state, move |r| r.cli().stash_push(&message, &paths)).await
+    with_repo(state, move |r| r.stash_push(&message, &paths)).await
+}
+
+#[tauri::command]
+async fn stash_list(state: State<'_, AppState>) -> CmdResult<Vec<StashInfo>> {
+    with_repo(state, |r| r.stashes()).await
+}
+
+/// Re-applies `stash@{index}`; with `drop` it is removed afterwards (pop).
+#[tauri::command]
+async fn stash_apply(state: State<'_, AppState>, index: usize, drop: bool) -> CmdResult<String> {
+    with_repo(state, move |r| r.cli().stash_apply(index, drop)).await
+}
+
+#[tauri::command]
+async fn stash_drop(state: State<'_, AppState>, index: usize) -> CmdResult<()> {
+    with_repo(state, move |r| r.cli().stash_drop(index)).await
+}
+
+/// Takes one whole version of each conflicted file (`keep`: "mine" or "theirs").
+#[tauri::command]
+async fn resolve_conflicts(state: State<'_, AppState>, paths: Vec<String>, keep: String) -> CmdResult<()> {
+    with_repo(state, move |r| r.resolve_conflicts(&paths, &keep)).await
+}
+
+/// Finishes the merge / rebase / cherry-pick / revert once its conflicts are resolved.
+#[tauri::command]
+async fn continue_operation(state: State<'_, AppState>) -> CmdResult<String> {
+    with_repo(state, |r| r.continue_operation()).await
+}
+
+/// Merges a branch, remote branch or commit into the current branch.
+#[tauri::command]
+async fn merge(state: State<'_, AppState>, rev: String, no_ff: bool) -> CmdResult<String> {
+    with_repo(state, move |r| r.merge(&rev, no_ff)).await
+}
+
+#[tauri::command]
+async fn revert(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    with_repo(state, move |r| r.revert(&id)).await
+}
+
+/// Moves the current branch to `id`; `mode`: "soft", "mixed" or "hard".
+#[tauri::command]
+async fn reset(state: State<'_, AppState>, id: String, mode: String) -> CmdResult<()> {
+    with_repo(state, move |r| r.reset(&id, &mode)).await
+}
+
+/// Restores files as they were in commit `id` (`before`: as they were before it).
+#[tauri::command]
+async fn restore_files(
+    state: State<'_, AppState>,
+    id: String,
+    paths: Vec<String>,
+    before: bool,
+    repo: Option<String>,
+) -> CmdResult<()> {
+    with_repo_at(state, repo, move |r| r.restore_files(&id, &paths, before)).await
+}
+
+/// Restores one file that was called `from` in that commit to its current name `to`.
+#[tauri::command]
+async fn restore_file_as(
+    state: State<'_, AppState>,
+    id: String,
+    from: String,
+    to: String,
+    before: bool,
+    repo: Option<String>,
+) -> CmdResult<()> {
+    with_repo_at(state, repo, move |r| r.restore_file_as(&id, &from, &to, before)).await
+}
+
+/// Commits that changed `path`, newest first, following renames.
+#[tauri::command]
+async fn file_log(state: State<'_, AppState>, path: String, repo: Option<String>) -> CmdResult<Vec<FileLogEntry>> {
+    with_repo_at(state, repo, move |r| r.file_log(&path, 2000)).await
+}
+
+#[tauri::command]
+async fn list_tags(state: State<'_, AppState>) -> CmdResult<Vec<TagInfo>> {
+    with_repo(state, |r| r.tags()).await
+}
+
+#[tauri::command]
+async fn push_tag(state: State<'_, AppState>, remote: String, name: String) -> CmdResult<String> {
+    with_repo(state, move |r| r.cli().push_tag(&remote, &name)).await
+}
+
+// ---- remotes ---------------------------------------------------------------
+
+#[tauri::command]
+async fn list_remotes(state: State<'_, AppState>) -> CmdResult<Vec<RemoteInfo>> {
+    with_repo(state, |r| r.remotes_info()).await
+}
+
+fn check_remote_name(name: &str) -> CmdResult<()> {
+    let ok = !name.is_empty()
+        && !name.starts_with(['-', '.'])
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+    if ok { Ok(()) } else { Err(format!("\"{name}\" is not a valid remote name")) }
+}
+
+#[tauri::command]
+async fn remote_add(state: State<'_, AppState>, name: String, url: String) -> CmdResult<()> {
+    let name = name.trim().to_string();
+    check_remote_name(&name)?;
+    with_repo(state, move |r| r.cli().remote_add(&name, url.trim())).await
+}
+
+#[tauri::command]
+async fn remote_remove(state: State<'_, AppState>, name: String) -> CmdResult<()> {
+    with_repo(state, move |r| r.cli().remote_remove(&name)).await
+}
+
+#[tauri::command]
+async fn remote_rename(state: State<'_, AppState>, name: String, new_name: String) -> CmdResult<()> {
+    let new_name = new_name.trim().to_string();
+    check_remote_name(&new_name)?;
+    with_repo(state, move |r| r.cli().remote_rename(&name, &new_name)).await
+}
+
+#[tauri::command]
+async fn remote_set_url(state: State<'_, AppState>, name: String, url: String) -> CmdResult<()> {
+    with_repo(state, move |r| r.cli().remote_set_url(&name, url.trim())).await
+}
+
+#[tauri::command]
+async fn fetch_remote(state: State<'_, AppState>, name: String) -> CmdResult<String> {
+    with_repo(state, move |r| r.cli().fetch_remote(&name)).await
+}
+
+#[tauri::command]
+async fn delete_remote_branch(state: State<'_, AppState>, remote: String, branch: String) -> CmdResult<String> {
+    with_repo(state, move |r| r.cli().delete_remote_branch(&remote, &branch)).await
+}
+
+/// Pushes `branch` to `remote_branch` on `remote` (the push dialog).
+#[tauri::command]
+async fn push_to(
+    state: State<'_, AppState>,
+    remote: String,
+    branch: String,
+    remote_branch: String,
+    force: bool,
+    set_upstream: bool,
+    tags: bool,
+) -> CmdResult<String> {
+    with_repo(state, move |r| r.push_to(&remote, &branch, &remote_branch, force, set_upstream, tags)).await
+}
+
+/// Opens the history of one file in its own window (one window per file).
+#[tauri::command]
+async fn open_file_history(app: tauri::AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    let repo = current_repo(&state)?;
+    let repo = repo.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+    file_history::open(&app, &repo, &path)
 }
 
 #[tauri::command]
@@ -748,6 +928,28 @@ pub fn run() {
             discard,
             stash_push,
             stash_pop,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            resolve_conflicts,
+            continue_operation,
+            merge,
+            revert,
+            reset,
+            restore_files,
+            restore_file_as,
+            file_log,
+            open_file_history,
+            list_tags,
+            push_tag,
+            list_remotes,
+            remote_add,
+            remote_remove,
+            remote_rename,
+            remote_set_url,
+            fetch_remote,
+            delete_remote_branch,
+            push_to,
             abort_operation,
             commit,
             checkout,

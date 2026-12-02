@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
   import {
     api,
     errorText,
@@ -16,8 +17,11 @@
     type HostIcon,
     type RemoteHost,
     type RepoInfo,
+    type ResetMode,
     type StatusEntry,
   } from "./api";
+  import ContextMenu, { menuAt, type MenuItem, type MenuState } from "./ContextMenu.svelte";
+  import Dialog from "./Dialog.svelte";
   import Avatar from "./Avatar.svelte";
   import DiffView from "./DiffView.svelte";
   import GraphCell from "./GraphCell.svelte";
@@ -36,6 +40,9 @@
     branches = [],
     remotes = [],
     canPush = false,
+    focus = null,
+    selectedBranch = null,
+    onSelectBranch,
     onOpenChanges,
     onChanged,
     onError,
@@ -49,6 +56,12 @@
     remotes?: RemoteHost[];
     /** The repository has a remote, so new tags can be published. */
     canPush?: boolean;
+    /** A commit to select and scroll to (sidebar clicks); a new object reveals again. */
+    focus?: { id: string } | null;
+    /** The highlighted branch (full name): its commits stay in colour, the rest turns grey. */
+    selectedBranch?: string | null;
+    /** A click on a branch label selects that branch (null: none). */
+    onSelectBranch: (name: string | null) => void;
     /** Clicking the "Uncommitted changes" row opens the Changes tab. */
     onOpenChanges: () => void;
     onChanged: () => Promise<void>;
@@ -126,7 +139,15 @@
   const mainRemote = $derived(upstreamRemote ?? remotes.find((r) => r.name === "origin") ?? remotes[0] ?? null);
 
   type Label =
-    | { kind: "branch"; name: string; head: boolean; remotes: { name: string; icon: HostIcon }[]; ahead: number; behind: number }
+    | {
+        kind: "branch";
+        name: string;
+        head: boolean;
+        /** `ref`: the full remote branch name, e.g. "origin/main". */
+        remotes: { name: string; ref: string; icon: HostIcon }[];
+        ahead: number;
+        behind: number;
+      }
     | { kind: "remote"; name: string; remote: string; icon: HostIcon }
     | { kind: "tag"; name: string }
     | { kind: "detached" };
@@ -153,7 +174,7 @@
         head: l.isHead,
         remotes: matches.map((m) => {
           const r = remoteOf(m.name);
-          return { name: r?.name ?? m.name, icon: r?.icon ?? "git" };
+          return { name: r?.name ?? m.name, ref: m.name, icon: r?.icon ?? "git" };
         }),
         ahead: b?.ahead ?? 0,
         behind: b?.behind ?? 0,
@@ -172,6 +193,67 @@
     for (const t of c.refs) if (t.kind === "tag") out.push({ kind: "tag", name: t.name });
     return out;
   }
+
+  // ---- The selected branch: its commits and graph lines in colour, the rest grey ----
+
+  /** Full branch name a label stands for (null: tags, detached HEAD). */
+  function labelRef(l: Label): string | null {
+    if (l.kind === "branch") return l.name;
+    if (l.kind === "remote") return l.remote ? `${l.remote}/${l.name}` : l.name;
+    return null;
+  }
+
+  /** The label shows the selected branch (a local label also counts for its remote parts). */
+  function labelSelected(l: Label): boolean {
+    if (!selectedBranch) return false;
+    if (labelRef(l) === selectedBranch) return true;
+    return l.kind === "branch" && l.remotes.some((r) => r.ref === selectedBranch);
+  }
+
+  function clickLabel(l: Label) {
+    const ref = labelRef(l);
+    if (!ref) return;
+    // The row click that follows selects the commit.
+    onSelectBranch(labelSelected(l) ? null : ref);
+  }
+
+  /**
+   * The selected branch's own commits (first-parent line from its tip, so merged
+   * feature branches stay grey), and per row which graph segments belong to it.
+   * Lanes are replayed top to bottom: a lane is lit while it carries the edge
+   * from a highlighted commit to its first parent.
+   */
+  const highlight = $derived.by(() => {
+    const b = selectedBranch ? branches.find((x) => x.name === selectedBranch) : null;
+    if (!b?.target) return null;
+    const byId = new Map(rows.map((r) => [r.commit.id, r]));
+    const commits = new Set<string>();
+    for (let r = byId.get(b.target); r && !commits.has(r.commit.id); r = byId.get(r.commit.parents[0])) {
+      commits.add(r.commit.id);
+    }
+    if (b.kind === "local" && b.isHead && hasWorktreeRow) commits.add(WORKTREE_ID);
+    let lit: boolean[] = [];
+    const segs = rows.map((r) => {
+      const next: boolean[] = [];
+      const mine = commits.has(r.commit.id);
+      // "out" segments come in parent order: the first one leads to the first parent.
+      let firstOut = true;
+      const out = r.segments.map((s) => {
+        if (s.kind === "out") {
+          const on = mine && firstOut;
+          firstOut = false;
+          next[s.to] ||= on;
+          return on;
+        }
+        const on = !!lit[s.from];
+        if (s.kind === "pass") next[s.to] ||= on;
+        return on;
+      });
+      lit = next;
+      return out;
+    });
+    return { commits, segs };
+  });
 
   let selectedId = $state<string | null>(null);
   let details = $state<CommitDetails | null>(null);
@@ -318,7 +400,178 @@
     }
   }
 
+  // ---- Reveal a commit (from the sidebar) ----
+  $effect(() => {
+    const f = focus;
+    if (!f) return;
+    untrack(() => {
+      if (!rows.some((r) => r.commit.id === f.id)) return onError("That commit is not in the loaded history.");
+      selectCommit(f.id);
+      requestAnimationFrame(() => document.getElementById(`c-${f.id}`)?.scrollIntoView({ block: "center" }));
+    });
+  });
+
+  // ---- Context menus: commits and files ----
+
+  let menu = $state<MenuState>(null);
+  const copy = (text: string) => navigator.clipboard.writeText(text).catch((e) => onError(errorText(e)));
+
+  async function act(op: () => Promise<unknown>) {
+    try {
+      await op();
+    } catch (e) {
+      onError(errorText(e));
+    }
+    await onChanged();
+  }
+
+  function commitMenu(e: MouseEvent, c: CommitInfo) {
+    selectCommit(c.id);
+    const isHead = c.id === headId;
+    const branch = info.headBranch;
+    const parent = c.parents[0];
+    const items: MenuItem[] = [
+      { heading: `${c.shortId} ${c.summary}` },
+      { label: "New branch here…", icon: "branch", run: () => (branching = { from: c.id, short: c.shortId, name: "", busy: false }) },
+      { label: "Tag…", icon: "tag", run: startTag },
+      { separator: true },
+      {
+        label: "Revert commit…",
+        icon: "undo",
+        title: "Add a new commit that undoes this one; the history stays as it is",
+        disabled: !!info.state || info.isUnborn,
+        run: () => revertCommit(c),
+      },
+    ];
+    if (isHead && parent && !info.isDetached) {
+      items.push({
+        label: "Undo commit (keep changes)",
+        icon: "rewind",
+        hint: c.pushed ? "pushed" : undefined,
+        title: "Remove this commit from the branch; its changes go back to Staged",
+        disabled: !!info.state,
+        run: () => undoHead(c),
+      });
+    }
+    items.push({
+      label: branch ? `Reset "${branch}" to here…` : "Reset to here…",
+      icon: "rewind",
+      title: "Move the current branch to this commit",
+      disabled: isHead || !!info.state || info.isDetached,
+      run: () => (resetting = { id: c.id, short: c.shortId, summary: c.summary, mode: "mixed", busy: false }),
+    });
+    items.push(
+      { separator: true },
+      { label: "Copy commit id", icon: "copy", run: () => copy(c.id) },
+      { label: "Copy message", icon: "copy", run: () => copy(c.message.trim()) },
+    );
+    menu = menuAt(e, items);
+  }
+
+  function fileMenu(e: MouseEvent, path: string, kind: ChangeKind | null) {
+    const id = mode === "tree" ? treeCommit : selectedId;
+    if (!id) return;
+    const short = id === "HEAD" ? "HEAD" : id.slice(0, 7);
+    menu = menuAt(e, [
+      { heading: path },
+      {
+        label: `Restore as of ${short}`,
+        icon: "restore",
+        title: "Put the file back the way it was in this commit (shows up in Changes)",
+        disabled: kind === "deleted",
+        run: () => restore(id, path, false),
+      },
+      ...(mode === "changes" && kind
+        ? [
+            {
+              label: kind === "added" ? "Undo this change (delete the file)" : "Restore as before this commit",
+              icon: "undo" as const,
+              title: "Undo what this commit did to the file (shows up in Changes)",
+              run: () => restore(id, path, true),
+            },
+          ]
+        : []),
+      { separator: true },
+      { label: "File history", icon: "history", run: () => api.openFileHistory(path).catch((err) => onError(errorText(err))) },
+      { label: "Copy path", icon: "copy", run: () => copy(path) },
+    ]);
+  }
+
+  async function restore(id: string, path: string, before: boolean) {
+    const changed = status.some((s) => s.path === path);
+    if (changed) {
+      const ok = await ask(`"${path}" has uncommitted changes. Replace them with the restored version?`, {
+        title: "Restore file",
+        kind: "warning",
+        okLabel: "Replace",
+      });
+      if (!ok) return;
+    }
+    await act(() => api.restoreFiles(id, [path], before));
+  }
+
+  async function revertCommit(c: CommitInfo) {
+    const ok = await ask(
+      `Add a new commit that undoes "${c.summary}"?${status.length ? "\n\nYour uncommitted changes stay as they are; files the revert touches must not be changed." : ""}`,
+      { title: "Revert commit", okLabel: "Revert" },
+    );
+    if (ok) await act(() => api.revert(c.id));
+  }
+
+  async function undoHead(c: CommitInfo) {
+    if (c.pushed) {
+      const ok = await ask(
+        `"${c.summary}" is already on the remote. After undoing it you will need to force push, and others who pulled it keep it. Undo anyway?`,
+        { title: "Undo commit", kind: "warning", okLabel: "Undo commit" },
+      );
+      if (!ok) return;
+    }
+    await act(() => api.reset(c.parents[0], "soft"));
+  }
+
+  // ---- New branch and reset dialogs ----
+
+  let branching = $state<{ from: string; short: string; name: string; busy: boolean } | null>(null);
+
+  async function createBranch() {
+    const b = branching;
+    if (!b) return;
+    b.busy = true;
+    try {
+      await api.createBranch(b.name.trim(), b.from, true);
+      branching = null;
+    } catch (e) {
+      b.busy = false;
+      onError(errorText(e));
+    }
+    await onChanged();
+  }
+
+  let resetting = $state<{ id: string; short: string; summary: string; mode: ResetMode; busy: boolean } | null>(null);
+  const RESET_MODES: { mode: ResetMode; label: string; desc: string }[] = [
+    { mode: "soft", label: "Keep changes staged", desc: "The changes of the removed commits wait in Staged, ready to commit again." },
+    { mode: "mixed", label: "Keep changes unstaged", desc: "The changes of the removed commits stay in your files, not staged." },
+    { mode: "hard", label: "Discard everything", desc: "Files are set to this commit. Uncommitted changes are lost too." },
+  ];
+  /** Resetting moves away from pushed commits: the branch would need a force push. */
+  const resetLosesPushed = $derived(!!resetting && !!current?.upstream && rows.find((r) => r.commit.id === headId)?.commit.pushed === true);
+
+  async function doReset() {
+    const r = resetting;
+    if (!r) return;
+    r.busy = true;
+    try {
+      await api.reset(r.id, r.mode);
+      resetting = null;
+    } catch (e) {
+      r.busy = false;
+      onError(errorText(e));
+    }
+    await onChanged();
+  }
+
   function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && selectedBranch) return onSelectBranch(null);
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     const i = commitRows.findIndex((r) => r.commit.id === selectedId);
@@ -330,11 +583,17 @@
   }
 </script>
 
-{#snippet label(l: Label)}
+{#snippet label(l: Label, onBranch: boolean)}
   {#if l.kind === "branch"}
     <span
-      class="ref ref-local"
+      class="ref ref-local branch-ref"
       class:head={l.head}
+      class:picked={labelSelected(l)}
+      class:faded={highlight && !labelSelected(l)}
+      role="button"
+      tabindex="-1"
+      onclick={() => clickLabel(l)}
+      onkeydown={() => {}}
       title={l.head
         ? `${l.name} – your current branch${l.remotes.length ? `, same as ${l.remotes.map((r) => `${r.name}/${l.name}`).join(", ")}` : ""}`
         : l.remotes.length
@@ -352,20 +611,75 @@
       {/each}
     </span>
   {:else if l.kind === "remote"}
-    <span class="ref ref-remote" title="{l.remote ? `${l.remote}/` : ''}{l.name} – branch on the remote, no local branch here">
+    <span
+      class="ref ref-remote branch-ref"
+      class:picked={labelSelected(l)}
+      class:faded={highlight && !labelSelected(l)}
+      role="button"
+      tabindex="-1"
+      onclick={() => clickLabel(l)}
+      onkeydown={() => {}}
+      title="{l.remote ? `${l.remote}/` : ''}{l.name} – branch on the remote, no local branch here">
       <span class="ref-main">
         <ProviderIcon name={l.icon} size={10} />
         {#if l.remote}<span class="ref-prefix">{l.remote}/</span>{/if}{l.name}
       </span>
     </span>
   {:else if l.kind === "tag"}
-    <span class="ref ref-tag" title="Tag {l.name}"><span class="ref-main"><Icon name="tag" size={11} />{l.name}</span></span>
+    <span class="ref ref-tag" class:faded={highlight && !onBranch} title="Tag {l.name}"><span class="ref-main"><Icon name="tag" size={11} />{l.name}</span></span>
   {:else}
-    <span class="ref ref-detached" title="HEAD is detached: you are on this commit, not on a branch">
+    <span class="ref ref-detached" class:faded={highlight && !onBranch} title="HEAD is detached: you are on this commit, not on a branch">
       <span class="ref-main">HEAD</span>
     </span>
   {/if}
 {/snippet}
+
+{#if menu}
+  <ContextMenu {menu} onClose={() => (menu = null)} />
+{/if}
+
+{#if branching}
+  <Dialog
+    title="New branch"
+    icon="branch"
+    submitLabel="Create & check out"
+    busy={branching.busy}
+    canSubmit={!!branching.name.trim()}
+    onSubmit={createBranch}
+    onClose={() => (branching = null)}
+  >
+    <p>Starts at commit <span class="mono">{branching.short}</span>.</p>
+    <label class="field"><span>Name</span><input bind:value={branching.name} placeholder="feature/new-level" spellcheck="false" /></label>
+  </Dialog>
+{/if}
+
+{#if resetting}
+  <Dialog
+    title={info.headBranch ? `Reset "${info.headBranch}"` : "Reset"}
+    icon="rewind"
+    tone={resetting.mode === "hard" || resetLosesPushed ? "danger" : "warn"}
+    submitLabel="Reset"
+    submitDanger={resetting.mode === "hard"}
+    busy={resetting.busy}
+    width={520}
+    onSubmit={doReset}
+    onClose={() => (resetting = null)}
+  >
+    <p>
+      Move <strong>{info.headBranch}</strong> back to <span class="mono">{resetting.short}</span> “{resetting.summary}”.
+      Commits after it are no longer on the branch.
+    </p>
+    {#each RESET_MODES as m (m.mode)}
+      <label class="check">
+        <input type="radio" name="reset-mode" value={m.mode} bind:group={resetting.mode} />
+        <span>{m.label}<small>{m.desc}</small></span>
+      </label>
+    {/each}
+    {#if resetLosesPushed}
+      <span class="note warn-note">Some of these commits are already pushed. To change the remote too you would need to force push, and people who pulled them keep them.</span>
+    {/if}
+  </Dialog>
+{/if}
 
 <div class="history">
   <div class="local-bar">
@@ -416,6 +730,7 @@
       {#if row.commit.id === WORKTREE_ID}
         <div
           class="row worktree"
+          class:dimmed={highlight && !highlight.commits.has(WORKTREE_ID)}
           role="option"
           aria-selected="false"
           tabindex="-1"
@@ -424,7 +739,7 @@
           onkeydown={() => {}}
         >
           <span class="push-dot"></span>
-          <GraphCell {row} {lanes} worktree />
+          <GraphCell {row} {lanes} worktree lit={highlight?.segs[i]} />
           <div class="summary">
             <span class="text">Uncommitted changes</span>
             {#if changeSummary.conflicted}<span class="count-chip conflicted">{changeSummary.conflicted} conflicted</span>{/if}
@@ -443,22 +758,26 @@
           class:selected={row.commit.id === selectedId}
           class:unpushed={!row.commit.pushed}
           class:is-head={row.commit.id === headId}
+          class:dimmed={highlight && !highlight.commits.has(row.commit.id)}
           role="option"
           aria-selected={row.commit.id === selectedId}
           tabindex="-1"
           onclick={() => selectCommit(row.commit.id)}
-          oncontextmenu={(e) => {
-            e.preventDefault();
-            selectCommit(row.commit.id);
-            startTag();
-          }}
+          oncontextmenu={(e) => commitMenu(e, row.commit)}
           onkeydown={() => {}}
         >
           <span class="push-dot" title={row.commit.pushed ? undefined : "Not pushed yet"}></span>
-          <GraphCell {row} {lanes} head={row.commit.id === headId} dashed={dashedRows.has(i)} />
+          <GraphCell
+            {row}
+            {lanes}
+            head={row.commit.id === headId}
+            dashed={dashedRows.has(i)}
+            lit={highlight?.segs[i]}
+            dim={!!highlight && !highlight.commits.has(row.commit.id)}
+          />
           <div class="summary">
             {#each labelsOf(row.commit) as l}
-              {@render label(l)}
+              {@render label(l, !!highlight?.commits.has(row.commit.id))}
             {/each}
             <span class="text">{row.commit.summary}</span>
           </div>
@@ -562,7 +881,14 @@
             {#if mode === "changes"}
               <ul class="files">
                 {#each details?.files ?? [] as f (f.path)}
-                  <li class:selected={f.path === selectedFile} onclick={() => selectFile(f.path)}>
+                  <li
+                    class:selected={f.path === selectedFile}
+                    onclick={() => selectFile(f.path)}
+                    oncontextmenu={(e) => {
+                      selectFile(f.path);
+                      fileMenu(e, f.path, f.kind);
+                    }}
+                  >
                     <span class="kind kind-{f.kind}">{KIND_LETTER[f.kind]}</span>
                     <span class="path" title={f.path}>{f.path}</span>
                   </li>
@@ -577,6 +903,10 @@
                 selected={treeFile}
                 bind:expanded={treeExpanded}
                 onSelect={openTreeFile}
+                onContextMenu={(e, path) => {
+                  openTreeFile(path);
+                  fileMenu(e, path, null);
+                }}
                 {onError}
               />
             {/if}
@@ -617,6 +947,9 @@
 </div>
 
 <style>
+  .warn-note {
+    color: var(--modified) !important;
+  }
   .history {
     display: flex;
     flex-direction: column;
@@ -746,6 +1079,32 @@
   }
   .row.worktree {
     cursor: pointer;
+  }
+  /* A branch is selected: labels can be clicked; other branches and commits go grey. */
+  .branch-ref {
+    cursor: pointer;
+  }
+  .ref.picked {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .ref.faded {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+  .ref.faded:hover {
+    opacity: 0.8;
+  }
+  .row.dimmed .text,
+  .row.dimmed .author,
+  .row.dimmed .date,
+  .row.dimmed .sha,
+  .row.dimmed .push-dot,
+  .row.dimmed .count-chip {
+    opacity: 0.35;
+  }
+  .row.dimmed .text {
+    color: var(--text-dim);
+    font-weight: 400;
   }
   .row.worktree .text {
     font-style: italic;

@@ -1,11 +1,27 @@
 <script lang="ts">
-  // Slim window title bar above the project toolbar: werk logo (back to all
-  // projects), the open project's name, and the window controls. Empty space
-  // drags the window; double-click maximises (see `dragRegion`).
+  // Window title bar shared by the home screen and the project view: werk logo
+  // (back to all projects), the open project's name or a tagline, optional
+  // actions on the right, and the window controls. Empty space drags the
+  // window; double-click maximises (see `dragRegion`).
+  //
+  // On macOS the native traffic lights sit in this bar (overlay title bar);
+  // `trafficLightPosition` in app/tauri.macos.conf.json centres them in its
+  // height, so keep the two in sync when changing `--titlebar-h`.
+  import type { Snippet } from "svelte";
   import WindowControls from "./WindowControls.svelte";
   import { dragRegion, isMac } from "./window";
 
-  let { project = null, onHome }: { project?: string | null; onHome?: () => void } = $props();
+  let {
+    project = null,
+    tagline = null,
+    onHome,
+    actions,
+  }: {
+    project?: string | null;
+    tagline?: string | null;
+    onHome?: () => void;
+    actions?: Snippet;
+  } = $props();
 </script>
 
 <div class="titlebar" class:mac={isMac} use:dragRegion>
@@ -17,31 +33,37 @@
   {#if project}
     <span class="sep">/</span>
     <span class="project" title={project}>{project}</span>
+  {:else if tagline}
+    <span class="tagline">{tagline}</span>
   {/if}
   <span class="spacer"></span>
+  {#if actions}
+    <div class="actions">{@render actions()}</div>
+  {/if}
   <WindowControls />
 </div>
 
 <style>
   .titlebar {
+    --titlebar-h: 56px;
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 32px;
+    height: var(--titlebar-h);
     flex: none;
-    padding-left: 12px;
+    padding-left: 24px;
     background: var(--bg);
     border-bottom: 1px solid var(--border);
     user-select: none;
   }
   /* Room for the native traffic lights (overlay title bar). */
   .titlebar.mac {
-    padding-left: 78px;
-    padding-right: 12px;
+    padding-left: 96px;
+    padding-right: 16px;
   }
   .logo {
     font-family: "Bitcount Single", var(--mono);
-    font-size: 17px;
+    font-size: 28px;
     font-weight: 500;
     line-height: 1;
     color: #fff;
@@ -50,7 +72,7 @@
     border: none;
     border-radius: 6px;
     background: transparent;
-    text-shadow: 0 0 12px rgba(255, 255, 255, 0.2);
+    text-shadow: 0 0 18px rgba(255, 255, 255, 0.25);
   }
   button.logo:hover:not(:disabled) {
     background: var(--bg-3);
@@ -59,7 +81,8 @@
     color: var(--text-dim);
     font-size: 12px;
   }
-  .project {
+  .project,
+  .tagline {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -67,8 +90,17 @@
     font-size: 12px;
     color: var(--text-dim);
   }
+  .tagline {
+    margin-left: 6px;
+  }
   .spacer {
     flex: 1;
     align-self: stretch;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
   }
 </style>

@@ -10,6 +10,7 @@
     selected,
     expanded = $bindable(new Set<string>()),
     onSelect,
+    onContextMenu,
     onError,
   }: {
     commitId: string;
@@ -17,6 +18,8 @@
     selected: string | null;
     expanded?: Set<string>;
     onSelect: (path: string) => void;
+    /** Right-click on a file (not on folders). */
+    onContextMenu?: (e: MouseEvent, path: string) => void;
     onError: (msg: string) => void;
   } = $props();
 
@@ -110,6 +113,7 @@
       style="padding-left: {8 + depth * 14}px"
       title={entry.path}
       onclick={() => click(entry)}
+      oncontextmenu={(e) => entry.kind === "file" && onContextMenu?.(e, entry.path)}
     >
       {#if entry.kind === "dir"}
         <span class="chev" class:open={expanded.has(entry.path)}><Icon name="chevron" size={12} /></span>

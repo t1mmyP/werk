@@ -8,7 +8,7 @@ use werk_toe::{Project, ToeDiff};
 use std::sync::Arc;
 
 use crate::unreal::AssetSource;
-use crate::{with_repo, AppState, CmdResult};
+use crate::{with_repo_at, AppState, CmdResult};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,8 +55,9 @@ pub async fn touchdesigner_file(
     state: State<'_, AppState>,
     before: Option<AssetSource>,
     after: Option<AssetSource>,
+    repo: Option<String>,
 ) -> CmdResult<ToeCompare> {
-    with_repo(state, move |repo| {
+    with_repo_at(state, repo, move |repo| {
         let bb = before.as_ref().map(|src| bytes(repo, src));
         let ab = after.as_ref().map(|src| bytes(repo, src));
         // Each side runs toeexpand; unpack them at the same time.

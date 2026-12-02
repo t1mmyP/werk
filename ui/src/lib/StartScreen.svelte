@@ -10,8 +10,7 @@
   import RemoteRepos from "./RemoteRepos.svelte";
   import Tabs from "./Tabs.svelte";
   import UpdateBanner from "./UpdateBanner.svelte";
-  import WindowControls from "./WindowControls.svelte";
-  import { dragRegion, isMac } from "./window";
+  import TitleBar from "./TitleBar.svelte";
 
   let {
     recent,
@@ -283,34 +282,30 @@
 {/snippet}
 
 <div class="start">
-  <header use:dragRegion class:mac={isMac}>
-    <div class="brand">
-      <span class="logo">werk.</span>
-      <span class="dim tagline">Version management for interactive projects</span>
-    </div>
-    <span class="spacer"></span>
-    <div class="btn-group" role="group" aria-label="Add a project">
-      {#if onClone}
-        <button onclick={onClone} title="Clone a repository from GitHub, GitLab, …">
-          <span class="ico"><Icon name="clone" size={15} /></span>Clone
+  <TitleBar tagline="Version management for interactive projects">
+    {#snippet actions()}
+      <div class="btn-group" role="group" aria-label="Add a project">
+        {#if onClone}
+          <button onclick={onClone} title="Clone a repository from GitHub, GitLab, …">
+            <span class="ico"><Icon name="clone" size={15} /></span>Clone
+          </button>
+        {/if}
+        {#if onNewProject}
+          <button onclick={onNewProject} title="Create a new project from a template">
+            <span class="ico"><Icon name="plus" size={15} /></span>New project
+          </button>
+        {/if}
+        <button class="primary" onclick={onPick} title="Open a project folder on this computer">
+          <span class="ico"><Icon name="open" size={15} /></span>Open project
+        </button>
+      </div>
+      {#if onSettings}
+        <button class="icon-btn" title="Settings" aria-label="Settings" onclick={onSettings}>
+          <Icon name="settings" size={19} />
         </button>
       {/if}
-      {#if onNewProject}
-        <button onclick={onNewProject} title="Create a new project from a template">
-          <span class="ico"><Icon name="plus" size={15} /></span>New project
-        </button>
-      {/if}
-      <button class="primary" onclick={onPick} title="Open a project folder on this computer">
-        <span class="ico"><Icon name="open" size={15} /></span>Open project
-      </button>
-    </div>
-    {#if onSettings}
-      <button class="icon-btn" title="Settings" aria-label="Settings" onclick={onSettings}>
-        <Icon name="settings" size={19} />
-      </button>
-    {/if}
-    <WindowControls />
-  </header>
+    {/snippet}
+  </TitleBar>
 
   <main>
     <UpdateBanner style="margin: 14px 22px" />
@@ -424,20 +419,6 @@
     display: flex;
     flex-direction: column;
   }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 56px;
-    flex: none;
-    padding-left: 24px;
-    border-bottom: 1px solid var(--border);
-    user-select: none;
-  }
-  header.mac {
-    padding-left: 84px;
-    padding-right: 16px;
-  }
   .icon-btn {
     width: 34px;
     height: 34px;
@@ -459,22 +440,6 @@
   }
   .icon-btn:hover :global(svg) {
     transform: rotate(60deg);
-  }
-  .brand {
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
-  }
-  .logo {
-    font-family: "Bitcount Single", var(--mono);
-    font-size: 28px;
-    font-weight: 500;
-    line-height: 1;
-    color: #fff;
-    text-shadow: 0 0 18px rgba(255, 255, 255, 0.25);
-  }
-  .tagline {
-    font-size: 12px;
   }
   .spacer {
     flex: 1;

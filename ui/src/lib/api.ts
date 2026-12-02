@@ -30,7 +30,50 @@ export interface StatusEntry {
   oldPath: string | null;
   staged: ChangeKind | null;
   unstaged: ChangeKind | null;
+  /** For conflicted files: which versions exist (base / yours-or-current / incoming). */
+  conflict: ConflictSides | null;
 }
+
+/** git's index stages of a conflicted file: base (1), ours = HEAD (2), theirs (3). */
+export interface ConflictSides {
+  base: boolean;
+  ours: boolean;
+  theirs: boolean;
+}
+
+export interface StashInfo {
+  /** Position in the stash list (stash@{index}), newest first. */
+  index: number;
+  id: string;
+  message: string;
+  branch: string | null;
+  time: number;
+}
+
+export interface RemoteInfo {
+  name: string;
+  url: string;
+  pushUrl: string | null;
+}
+
+export interface TagInfo {
+  name: string;
+  /** Commit the tag points at. */
+  target: string;
+  message: string | null;
+  time: number;
+}
+
+export interface FileLogEntry {
+  commit: CommitInfo;
+  /** The file's path in this commit. */
+  path: string;
+  /** Its path before, when this commit renamed it. */
+  oldPath: string | null;
+  kind: ChangeKind;
+}
+
+export type ResetMode = "soft" | "mixed" | "hard";
 
 export interface Signature {
   name: string;
@@ -550,6 +593,15 @@ export function tokenUrl(provider: Provider, host: string): string | null {
   }
 }
 
+/**
+ * Windows bound to one project (file history) send its path with the commands
+ * that support it, so they keep working when the main window switches projects.
+ */
+let boundRepo: string | null = null;
+export function bindRepo(path: string | null) {
+  boundRepo = path;
+}
+
 export const api = {
   environment: () => invoke<Environment>("environment"),
   openRepo: (path: string) => invoke<RepoInfo>("open_repo", { path }),
@@ -569,22 +621,22 @@ export const api = {
   log: (limit?: number, worktree = false) => invoke<GraphRow[]>("log", { limit, worktree }),
   commitDetails: (id: string) => invoke<CommitDetails>("commit_details", { id }),
   commitFileDiff: (id: string, path: string) =>
-    invoke<FileDiff | null>("commit_file_diff", { id, path }),
+    invoke<FileDiff | null>("commit_file_diff", { id, path, repo: boundRepo }),
   commitTreeDir: (id: string, dir: string) => invoke<TreeEntry[]>("commit_tree_dir", { id, dir }),
   commitFileContent: (id: string, path: string) =>
-    invoke<FileContent>("commit_file_content", { id, path }),
+    invoke<FileContent>("commit_file_content", { id, path, repo: boundRepo }),
   /** Raw bytes of a file in a commit (LFS objects resolved locally), for previews. */
   commitFileBytes: (id: string, path: string) =>
-    invoke<ArrayBuffer>("commit_file_bytes", { id, path }),
+    invoke<ArrayBuffer>("commit_file_bytes", { id, path, repo: boundRepo }),
   /** A working-copy file as of the last commit, the index (staged) or on disk. */
   workingFileBytes: (path: string, source: "head" | "index" | "workdir") =>
     invoke<ArrayBuffer>("working_file_bytes", { path, source }),
   /** Reads up to two versions of an Unreal asset; a null side did not exist. */
   unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
-    invoke<AssetCompare>("unreal_asset", { before, after }),
+    invoke<AssetCompare>("unreal_asset", { before, after, repo: boundRepo }),
   /** Reads up to two versions of a TouchDesigner .toe/.tox; a null side did not exist. */
   touchdesignerFile: (before: AssetSource | null, after: AssetSource | null) =>
-    invoke<ToeCompare>("touchdesigner_file", { before, after }),
+    invoke<ToeCompare>("touchdesigner_file", { before, after, repo: boundRepo }),
   workingFileDiff: (path: string, staged: boolean) =>
     invoke<FileDiff | null>("working_file_diff", { path, staged }),
   stage: (paths: string[]) => invoke<void>("stage", { paths }),
@@ -593,6 +645,40 @@ export const api = {
   /** Stashes the changes to `paths` (every file when empty), untracked files included. */
   stashPush: (paths: string[], message: string) => invoke<void>("stash_push", { paths, message }),
   stashPop: () => invoke<string>("stash_pop"),
+  stashList: () => invoke<StashInfo[]>("stash_list"),
+  /** Re-applies stash@{index}; drop: remove it afterwards (pop). */
+  stashApply: (index: number, drop: boolean) => invoke<string>("stash_apply", { index, drop }),
+  stashDrop: (index: number) => invoke<void>("stash_drop", { index }),
+  /** Takes one whole version of each conflicted file. */
+  resolveConflicts: (paths: string[], keep: "mine" | "theirs") => invoke<void>("resolve_conflicts", { paths, keep }),
+  /** Finishes the merge / rebase / cherry-pick / revert once no conflicts are left. */
+  continueOperation: () => invoke<string>("continue_operation"),
+  /** Merges a branch, remote branch or commit into the current branch. */
+  merge: (rev: string, noFf = false) => invoke<string>("merge", { rev, noFf }),
+  /** Creates a commit that undoes `id`. */
+  revert: (id: string) => invoke<string>("revert", { id }),
+  reset: (id: string, mode: ResetMode) => invoke<void>("reset", { id, mode }),
+  /** Puts files back as they were in commit `id` (before: as they were before it). */
+  restoreFiles: (id: string, paths: string[], before: boolean) =>
+    invoke<void>("restore_files", { id, paths, before, repo: boundRepo }),
+  /** Restores a file that was called `from` in that commit under its current name `to`. */
+  restoreFileAs: (id: string, from: string, to: string, before: boolean) =>
+    invoke<void>("restore_file_as", { id, from, to, before, repo: boundRepo }),
+  fileLog: (path: string) => invoke<FileLogEntry[]>("file_log", { path, repo: boundRepo }),
+  openFileHistory: (path: string) => invoke<void>("open_file_history", { path }),
+  listTags: () => invoke<TagInfo[]>("list_tags"),
+  pushTag: (remote: string, name: string) => invoke<string>("push_tag", { remote, name }),
+  listRemotes: () => invoke<RemoteInfo[]>("list_remotes"),
+  remoteAdd: (name: string, url: string) => invoke<void>("remote_add", { name, url }),
+  remoteRemove: (name: string) => invoke<void>("remote_remove", { name }),
+  remoteRename: (name: string, newName: string) => invoke<void>("remote_rename", { name, newName }),
+  remoteSetUrl: (name: string, url: string) => invoke<void>("remote_set_url", { name, url }),
+  fetchRemote: (name: string) => invoke<string>("fetch_remote", { name }),
+  deleteRemoteBranch: (remote: string, branch: string) =>
+    invoke<string>("delete_remote_branch", { remote, branch }),
+  /** force uses --force-with-lease. */
+  pushTo: (o: { remote: string; branch: string; remoteBranch: string; force: boolean; setUpstream: boolean; tags: boolean }) =>
+    invoke<string>("push_to", o),
   /** Aborts the merge / rebase / cherry-pick / revert in progress. */
   abortOperation: () => invoke<void>("abort_operation"),
   commit: (message: string, amend: boolean) => invoke<void>("commit", { message, amend }),

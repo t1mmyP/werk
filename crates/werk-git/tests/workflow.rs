@@ -188,3 +188,210 @@ fn working_file_bytes_reads_head_index_and_workdir() {
     assert!(repo.working_file_bytes("tex/missing.bin", "index").is_err());
     assert!(repo.working_file_bytes("tex/a.bin", "nope").is_err());
 }
+
+fn write_commit(dir: &std::path::Path, repo: &Repo, file: &str, content: &str, msg: &str) -> String {
+    let full = dir.join(file);
+    if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(full, content).unwrap();
+    repo.stage(&[file.into()]).unwrap();
+    repo.commit(msg, false).unwrap();
+    repo.info().unwrap().head_commit.unwrap()
+}
+
+fn read(dir: &std::path::Path, file: &str) -> String {
+    std::fs::read_to_string(dir.join(file)).unwrap()
+}
+
+#[test]
+fn merge_conflict_resolve_and_continue() {
+    for keep in ["mine", "theirs"] {
+        let (dir, repo) = setup();
+        write_commit(dir.path(), &repo, "scene.txt", "base\n", "base");
+        let main = repo.info().unwrap().head_branch.unwrap();
+        repo.cli().create_branch("feature", None, true).unwrap();
+        write_commit(dir.path(), &repo, "scene.txt", "feature\n", "feature change");
+        repo.cli().checkout(&main).unwrap();
+        write_commit(dir.path(), &repo, "scene.txt", "main\n", "main change");
+
+        let err = repo.merge("feature", false).unwrap_err().to_string();
+        assert!(err.contains("CONFLICT"), "{err}");
+        assert_eq!(repo.info().unwrap().state.as_deref(), Some("merge"));
+        let status = repo.status().unwrap();
+        assert_eq!(status[0].unstaged, Some(ChangeKind::Conflicted));
+        let sides = status[0].conflict.unwrap();
+        assert!(sides.base && sides.ours && sides.theirs);
+        // Not finished while conflicts are left.
+        assert!(repo.continue_operation().is_err());
+
+        repo.resolve_conflicts(&["scene.txt".into()], keep).unwrap();
+        assert_eq!(read(dir.path(), "scene.txt"), if keep == "mine" { "main\n" } else { "feature\n" });
+        repo.continue_operation().unwrap();
+        assert_eq!(repo.info().unwrap().state, None);
+        assert!(repo.status().unwrap().is_empty());
+        let log = repo.log(10).unwrap();
+        assert_eq!(log[0].commit.parents.len(), 2);
+    }
+}
+
+#[test]
+fn stash_pop_conflict_mine_is_the_stash() {
+    let (dir, repo) = setup();
+    write_commit(dir.path(), &repo, "a.txt", "base\n", "base");
+    std::fs::write(dir.path().join("a.txt"), "stashed\n").unwrap();
+    repo.stash_push("my work", &[]).unwrap();
+    write_commit(dir.path(), &repo, "a.txt", "committed\n", "other");
+    assert!(repo.cli().stash_apply(0, true).is_err());
+    repo.resolve_conflicts(&["a.txt".into()], "mine").unwrap();
+    assert_eq!(read(dir.path(), "a.txt"), "stashed\n");
+}
+
+#[test]
+fn deleted_side_resolves_by_removing() {
+    let (dir, repo) = setup();
+    write_commit(dir.path(), &repo, "a.txt", "base\n", "base");
+    let main = repo.info().unwrap().head_branch.unwrap();
+    repo.cli().create_branch("feature", None, true).unwrap();
+    repo.cli().remove(&["a.txt".into()]).unwrap();
+    repo.commit("delete", false).unwrap();
+    repo.cli().checkout(&main).unwrap();
+    write_commit(dir.path(), &repo, "a.txt", "changed\n", "change");
+    assert!(repo.merge("feature", false).is_err());
+    let sides = repo.status().unwrap()[0].conflict.unwrap();
+    assert!(sides.ours && !sides.theirs);
+    repo.resolve_conflicts(&["a.txt".into()], "theirs").unwrap();
+    assert!(!dir.path().join("a.txt").exists());
+    repo.continue_operation().unwrap();
+    assert!(repo.status().unwrap().is_empty());
+}
+
+#[test]
+fn revert_reset_and_restore() {
+    let (dir, repo) = setup();
+    let c1 = write_commit(dir.path(), &repo, "a.txt", "one\n", "one");
+    let c2 = write_commit(dir.path(), &repo, "a.txt", "two\n", "two");
+    write_commit(dir.path(), &repo, "b.txt", "b\n", "add b");
+
+    // Restore a file as it was in a commit: an unstaged change.
+    repo.restore_files(&c1, &["a.txt".into()], false).unwrap();
+    assert_eq!(read(dir.path(), "a.txt"), "one\n");
+    assert_eq!(repo.status().unwrap()[0].unstaged, Some(ChangeKind::Modified));
+    repo.discard(&["a.txt".into()]).unwrap();
+    // "Before" a commit that added the file deletes it.
+    let head = repo.info().unwrap().head_commit.unwrap();
+    repo.restore_files(&head, &["b.txt".into()], true).unwrap();
+    assert!(!dir.path().join("b.txt").exists());
+    repo.discard(&["b.txt".into()]).unwrap();
+
+    repo.revert(&c2).unwrap();
+    assert_eq!(read(dir.path(), "a.txt"), "one\n");
+    assert_eq!(repo.log(10).unwrap()[0].commit.summary, "Revert \"two\"");
+
+    // Soft reset keeps the undone changes staged.
+    repo.reset(&head, "soft").unwrap();
+    assert_eq!(repo.status().unwrap()[0].staged, Some(ChangeKind::Modified));
+    repo.reset(&c1, "hard").unwrap();
+    assert!(repo.status().unwrap().is_empty());
+    assert_eq!(repo.info().unwrap().head_commit.unwrap(), c1);
+    assert!(repo.reset(&c1, "bogus").is_err());
+}
+
+#[test]
+fn stash_list_apply_drop() {
+    let (dir, repo) = setup();
+    write_commit(dir.path(), &repo, "a.txt", "a\n", "base");
+    assert!(repo.stash_push("nothing", &[]).is_err());
+    std::fs::write(dir.path().join("a.txt"), "changed\n").unwrap();
+    std::fs::write(dir.path().join("new.txt"), "new\n").unwrap();
+    repo.stash_push("only new", &["new.txt".into()]).unwrap();
+    repo.stash_push("", &[]).unwrap();
+    assert!(repo.status().unwrap().is_empty());
+
+    let list = repo.stashes().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1].message, "only new");
+    assert!(list[1].branch.is_some());
+    assert_eq!(list[0].index, 0);
+
+    repo.cli().stash_apply(1, false).unwrap();
+    assert!(dir.path().join("new.txt").exists());
+    assert_eq!(repo.stashes().unwrap().len(), 2);
+    repo.cli().stash_drop(1).unwrap();
+    repo.discard(&["new.txt".into()]).unwrap();
+    repo.cli().stash_apply(0, true).unwrap();
+    assert_eq!(read(dir.path(), "a.txt"), "changed\n");
+    assert!(repo.stashes().unwrap().is_empty());
+}
+
+#[test]
+fn file_log_follows_renames() {
+    let (dir, repo) = setup();
+    write_commit(dir.path(), &repo, "old.txt", "line one\nline two\nline three\n", "add");
+    write_commit(dir.path(), &repo, "other.txt", "x\n", "unrelated");
+    std::fs::create_dir_all(dir.path().join("dir")).unwrap();
+    repo.cli().run(&["mv", "old.txt", "dir/new name.txt"]).unwrap();
+    repo.commit("rename", false).unwrap();
+    write_commit(dir.path(), &repo, "dir/new name.txt", "line one\nline two\nline 3\n", "edit");
+
+    let log = repo.file_log("dir/new name.txt", 100).unwrap();
+    let summaries: Vec<_> = log.iter().map(|e| e.commit.summary.as_str()).collect();
+    assert_eq!(summaries, ["edit", "rename", "add"]);
+    assert_eq!(log[0].kind, ChangeKind::Modified);
+    assert_eq!(log[1].kind, ChangeKind::Renamed);
+    assert_eq!(log[1].old_path.as_deref(), Some("old.txt"));
+    assert_eq!(log[2].path, "old.txt");
+    assert_eq!(log[2].kind, ChangeKind::Added);
+}
+
+#[test]
+fn remotes_tags_and_force_push() {
+    let (dir, repo) = setup();
+    let bare = tempfile::tempdir().unwrap();
+    werk_git::GitCli::new(bare.path()).run(&["init", "--bare"]).unwrap();
+    let url = bare.path().to_string_lossy().to_string();
+
+    repo.cli().remote_add("backup", "https://example.invalid/x.git").unwrap();
+    repo.cli().remote_rename("backup", "origin").unwrap();
+    repo.cli().remote_set_url("origin", &url).unwrap();
+    let remotes = repo.remotes_info().unwrap();
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].name, "origin");
+    assert_eq!(remotes[0].url, url);
+
+    write_commit(dir.path(), &repo, "a.txt", "a\n", "first");
+    let branch = repo.info().unwrap().head_branch.unwrap();
+    repo.push_to("origin", &branch, "published", false, true, false).unwrap();
+    assert_eq!(repo.head_upstream().as_deref(), Some("origin/published"));
+
+    // Amend, then a normal push is rejected and a force push goes through.
+    std::fs::write(dir.path().join("a.txt"), "amended\n").unwrap();
+    repo.stage(&["a.txt".into()]).unwrap();
+    repo.commit("first (amended)", true).unwrap();
+    assert!(repo.push_to("origin", &branch, "published", false, false, false).is_err());
+    repo.push_to("origin", &branch, "published", true, false, false).unwrap();
+
+    repo.create_tag("v1", "HEAD", Some("Release one"), false).unwrap();
+    repo.create_tag("light", "HEAD", None, false).unwrap();
+    let tags = repo.tags().unwrap();
+    assert_eq!(tags.len(), 2);
+    let v1 = tags.iter().find(|t| t.name == "v1").unwrap();
+    assert_eq!(v1.message.as_deref(), Some("Release one"));
+    assert_eq!(v1.target, repo.info().unwrap().head_commit.unwrap());
+
+    repo.cli().delete_remote_branch("origin", "published").unwrap();
+    repo.cli().remote_remove("origin").unwrap();
+    assert!(repo.remotes_info().unwrap().is_empty());
+}
+
+#[test]
+fn restore_renamed_file_under_current_name() {
+    let (dir, repo) = setup();
+    let c1 = write_commit(dir.path(), &repo, "old.txt", "first\nsecond\nthird\n", "add");
+    repo.cli().run(&["mv", "old.txt", "new.txt"]).unwrap();
+    repo.commit("rename", false).unwrap();
+    write_commit(dir.path(), &repo, "new.txt", "first\nsecond\nchanged\n", "edit");
+    repo.restore_file_as(&c1, "old.txt", "new.txt", false).unwrap();
+    assert_eq!(read(dir.path(), "new.txt"), "first\nsecond\nthird\n");
+    assert!(!dir.path().join("old.txt").exists());
+}

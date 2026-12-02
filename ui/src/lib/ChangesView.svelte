@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { ask } from "@tauri-apps/plugin-dialog";
+  import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { untrack } from "svelte";
   import {
     api,
@@ -9,6 +11,8 @@
     type RepoInfo,
     type StatusEntry,
   } from "./api";
+  import ContextMenu, { menuAt, type MenuItem, type MenuState } from "./ContextMenu.svelte";
+  import Dialog from "./Dialog.svelte";
   import DiffView from "./DiffView.svelte";
   import DiscardDialog from "./DiscardDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -386,7 +390,7 @@
       endDrag();
       return;
     }
-    if (confirmDiscard) return; // the dialog handles its own keys
+    if (confirmDiscard || stashing || menu) return; // dialogs and menus handle their own keys
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(t.tagName))) return;
     if (e.key === "Escape" && selPaths.length) {
@@ -502,6 +506,140 @@
   }
 
   const canCommit = $derived(!busy && message.trim().length > 0 && (staged.length > 0 || amend));
+
+  // ---- Context menu on files and folders -------------------------------------
+
+  let menu = $state<MenuState>(null);
+  const copy = (text: string) => navigator.clipboard.writeText(text).catch((e) => onError(errorText(e)));
+  const conflicts = $derived(status.filter((e) => e.unstaged === "conflicted"));
+  const conflictSet = $derived(new Set(conflicts.map((e) => e.path)));
+
+  function showInFolder(path: string) {
+    const sep = info.path.includes("\\") ? "\\" : "/";
+    revealItemInDir(`${info.path}${sep}${path.split("/").join(sep)}`).catch((e) => onError(errorText(e)));
+  }
+
+  /** Right-click: acts on the selection when the row is part of it, else selects the row first. */
+  function rowMenu(e: MouseEvent, k: ListKey, rows: Row[]) {
+    const own = rows.filter((r) => !r.moving).map((r) => r.path);
+    if (!own.length) return e.preventDefault();
+    let paths: string[];
+    if (own.every((p) => isSelected(k, p))) {
+      paths = selection.filter((p) => !pending.has(p));
+    } else {
+      selList = k;
+      selPaths = own;
+      anchor = focusPath = own[0];
+      paths = own;
+    }
+    const n = paths.length;
+    const what = n === 1 ? `"${baseName(paths[0])}"` : `${n.toLocaleString()} files`;
+    const conflicted = paths.filter((p) => conflictSet.has(p));
+    const items: MenuItem[] = [{ heading: n === 1 ? paths[0] : `${n.toLocaleString()} files` }];
+    if (conflicted.length) {
+      items.push(
+        { label: `Keep ${sides.mine}`, icon: "check", run: () => resolve(conflicted, "mine") },
+        { label: `Take ${sides.theirs}`, icon: "download", run: () => resolve(conflicted, "theirs") },
+        { label: "Mark as resolved", icon: "check", title: "You fixed the file yourself: stage it", run: () => move("stage", conflicted) },
+        { separator: true },
+      );
+    }
+    if (k === "unstaged") {
+      items.push(
+        { label: `Stage ${what}`, icon: "plus", run: () => move("stage", paths) },
+        { label: `Discard ${what}…`, icon: "undo", danger: true, disabled: !!conflicted.length, run: () => discard(paths) },
+      );
+    } else {
+      items.push({ label: `Unstage ${what}`, icon: "back", run: () => move("unstage", paths) });
+    }
+    items.push(
+      { separator: true },
+      { label: `Stash ${what}…`, icon: "archive", disabled: !!conflicts.length, run: () => startStash(paths) },
+      { label: "Stash all changes…", icon: "archive", disabled: !!conflicts.length, run: () => startStash([]) },
+      { separator: true },
+    );
+    if (n === 1) {
+      items.push({
+        label: "File history",
+        icon: "history",
+        disabled: info.isUnborn,
+        run: () => api.openFileHistory(paths[0]).catch((err) => onError(errorText(err))),
+      });
+    }
+    items.push({ label: "Show in folder", icon: "folder", run: () => showInFolder(paths[0]) });
+    items.push({ label: n === 1 ? "Copy path" : "Copy paths", icon: "copy", run: () => copy(paths.join("\n")) });
+    menu = menuAt(e, items);
+  }
+
+  // ---- Stash ------------------------------------------------------------------
+
+  /** Files to stash (empty: everything) while the dialog is open. */
+  let stashing = $state<{ paths: string[]; message: string; busy: boolean } | null>(null);
+
+  function startStash(paths: string[]) {
+    stashing = { paths, message: "", busy: false };
+  }
+
+  function doStash() {
+    const st = stashing;
+    if (!st) return;
+    stashing = null;
+    const msg = st.message.trim();
+    run(async () => {
+      await api.stashPush(st.paths, msg);
+      clearSelection();
+    });
+  }
+
+  // ---- Conflicts --------------------------------------------------------------
+
+  /** What "mine" and "theirs" are in the operation that stopped with conflicts. */
+  const sides = $derived.by(() => {
+    const branch = info.headBranch ? `"${info.headBranch}"` : "your branch";
+    switch (info.state) {
+      case "merge":
+        return { mine: "my version", theirs: "their version", mineDesc: `what ${branch} had`, theirsDesc: "what the merged branch brings", op: "Merge" };
+      case "rebase":
+        return { mine: "my version", theirs: "their version", mineDesc: "your commit being replayed", theirsDesc: "the branch you rebase onto", op: "Rebase" };
+      case "cherry-pick":
+        return { mine: "my version", theirs: "their version", mineDesc: `what ${branch} had`, theirsDesc: "the picked commit", op: "Cherry-pick" };
+      case "revert":
+        return { mine: "my version", theirs: "the reverted version", mineDesc: `what ${branch} has now`, theirsDesc: "the file with the commit undone", op: "Revert" };
+      default:
+        return { mine: "my version", theirs: "the committed version", mineDesc: "your stashed changes", theirsDesc: "what is committed now", op: null };
+    }
+  });
+  /** git's "ours" (HEAD) is "mine" in merges, not in rebases and stash applies. */
+  const mineIsOurs = $derived(info.state === "merge" || info.state === "cherry-pick" || info.state === "revert");
+
+  function resolve(paths: string[], keep: "mine" | "theirs") {
+    run(() => api.resolveConflicts(paths, keep));
+  }
+
+  const shownConflict = $derived(
+    shownPath && conflictSet.has(shownPath) ? (status.find((e) => e.path === shownPath) ?? null) : null,
+  );
+  const shownSides = $derived.by(() => {
+    const c = shownConflict?.conflict;
+    if (!c) return null;
+    return { mine: mineIsOurs ? c.ours : c.theirs, theirs: mineIsOurs ? c.theirs : c.ours };
+  });
+
+  const ABORT: Record<string, string> = { merge: "Abort merge", rebase: "Abort rebase", "cherry-pick": "Abort cherry-pick", revert: "Abort revert" };
+  const CONTINUE: Record<string, string> = { merge: "Commit merge", rebase: "Continue rebase", "cherry-pick": "Continue cherry-pick", revert: "Continue revert" };
+
+  async function abortOp() {
+    const ok = await ask(`${ABORT[info.state ?? ""] ?? "Abort"}? Everything goes back to how it was before it started.`, {
+      title: ABORT[info.state ?? ""] ?? "Abort",
+      kind: "warning",
+      okLabel: "Abort",
+    });
+    if (ok) run(() => api.abortOperation());
+  }
+
+  function continueOp() {
+    run(() => api.continueOperation());
+  }
   const plural = (n: number) => `${n.toLocaleString()} file${n === 1 ? "" : "s"}`;
 </script>
 
@@ -540,6 +678,7 @@
     class:from-above={r.moving && k === "staged"}
     style:padding-left={depth === null ? null : `${28 + depth * 14}px`}
     onpointerdown={(ev) => onRowDown(ev, k, [r])}
+    oncontextmenu={(ev) => rowMenu(ev, k, [r])}
     onclick={(ev) => select(ev, k, r.path)}
     ondblclick={() => !r.moving && move(k === "unstaged" ? "stage" : "unstage", [r.path])}
   >
@@ -568,6 +707,7 @@
         <li class="dir" class:selected={isDirSelected(k, it.files)} style:padding-left="{10 + it.depth * 14}px"
           title={it.path}
           onpointerdown={(ev) => onRowDown(ev, k, it.files)}
+          oncontextmenu={(ev) => rowMenu(ev, k, it.files)}
           onclick={(ev) => { ev.stopPropagation(); selectDir(ev, k, it.files); }}
           ondblclick={() => toggleDir(k, it.path)}>
           <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -612,8 +752,54 @@
   {/if}
 {/snippet}
 
+{#if menu}
+  <ContextMenu {menu} onClose={() => (menu = null)} />
+{/if}
+
+{#if stashing}
+  <Dialog
+    title="Stash changes"
+    icon="archive"
+    submitLabel="Stash"
+    onSubmit={doStash}
+    onClose={() => (stashing = null)}
+  >
+    <p>
+      {stashing.paths.length
+        ? `Set the changes to ${stashing.paths.length === 1 ? `"${stashing.paths[0]}"` : `${stashing.paths.length.toLocaleString()} files`} aside`
+        : "Set all changes aside, new files included"}.
+      They disappear from Changes and wait under <strong>Stashes</strong> in the sidebar until you apply them.
+    </p>
+    <label class="field">
+      <span>Message</span>
+      <input bind:value={stashing.message} placeholder="e.g. lighting experiment" />
+    </label>
+  </Dialog>
+{/if}
+
 <div class="changes" class:dragging={!!drag}>
   <div class="files">
+    {#if info.state || conflicts.length}
+      <div class="op-banner" class:has-conflicts={conflicts.length > 0}>
+        <Icon name={conflicts.length ? "alert" : "merge"} size={14} />
+        <span class="op-text">
+          {#if sides.op}<strong>{sides.op} in progress</strong>{:else}<strong>Stash applied with conflicts</strong>{/if}
+          <span class="dim">
+            · {conflicts.length
+              ? `${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"} left`
+              : "all conflicts resolved"}
+          </span>
+        </span>
+        {#if info.state && ABORT[info.state]}
+          <button class="small" disabled={busy} onclick={abortOp}>Abort</button>
+        {/if}
+        {#if info.state && CONTINUE[info.state]}
+          <button class="small primary" disabled={busy || conflicts.length > 0}
+            title={conflicts.length ? "Resolve all conflicts first" : undefined}
+            onclick={continueOp}>{CONTINUE[info.state]}</button>
+        {/if}
+      </div>
+    {/if}
     <section
       role="group"
       data-list="unstaged"
@@ -677,6 +863,43 @@
   </div>
 
   <div class="diff-pane">
+    {#if shownConflict && shownSides}
+      <div class="conflict-panel">
+        <div class="conflict-head">
+          <Icon name="alert" size={15} />
+          <strong>Conflict in {baseName(shownConflict.path)}</strong>
+          <span class="dim">
+            {!shownSides.mine
+              ? `– deleted in ${sides.mineDesc}, changed in ${sides.theirsDesc}`
+              : !shownSides.theirs
+                ? `– changed in ${sides.mineDesc}, deleted in ${sides.theirsDesc}`
+                : "– both sides changed this file"}
+          </span>
+        </div>
+        <div class="choices">
+          <button class="choice" disabled={busy} onclick={() => resolve([shownConflict.path], "mine")}>
+            <strong>{shownSides.mine ? `Keep ${sides.mine}` : "Keep it deleted"}</strong>
+            <span class="dim">{sides.mineDesc}</span>
+          </button>
+          <button class="choice" disabled={busy} onclick={() => resolve([shownConflict.path], "theirs")}>
+            <strong>{shownSides.theirs ? `Take ${sides.theirs}` : "Delete it"}</strong>
+            <span class="dim">{sides.theirsDesc}</span>
+          </button>
+          {#if shownSides.mine && shownSides.theirs}
+            <button class="choice" disabled={busy} onclick={() => move("stage", [shownConflict.path])}>
+              <strong>Mark as resolved</strong>
+              <span class="dim">you merged the file by hand</span>
+            </button>
+          {/if}
+        </div>
+        {#if shownSides.mine && shownSides.theirs && !previewKind(shownConflict.path)}
+          <div class="dim hint">
+            Text files can also be fixed by hand: edit the parts between <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> and
+            <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code>, then mark it as resolved.
+          </div>
+        {/if}
+      </div>
+    {/if}
     {#if unrealCompare && previewKind(unrealCompare.row.path) === "touchdesigner"}
       <ToeView
         path={unrealCompare.row.path}
@@ -1005,5 +1228,75 @@
   .diff-pane {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .diff-pane > :global(*:last-child) {
+    flex: 1;
+    min-height: 0;
+  }
+  .op-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(77, 148, 255, 0.1);
+    color: var(--unpushed);
+  }
+  .op-banner.has-conflicts {
+    background: rgba(229, 96, 90, 0.12);
+    color: var(--deleted);
+  }
+  .op-text {
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .conflict-panel {
+    flex: none !important;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(229, 96, 90, 0.07);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .conflict-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--deleted);
+    flex-wrap: wrap;
+  }
+  .conflict-head strong {
+    color: var(--text);
+  }
+  .choices {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 7px 12px;
+    text-align: left;
+    min-width: 170px;
+  }
+  .choice span {
+    font-size: 11.5px;
+  }
+  .hint {
+    font-size: 12px;
+  }
+  .hint code {
+    font-family: var(--mono);
+    font-size: 11px;
   }
 </style>
