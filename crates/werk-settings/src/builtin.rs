@@ -207,10 +207,11 @@ pub fn templates() -> Vec<Template> {
                 readme(),
                 file("Scripts/README.md", "Externalised Python/GLSL of {{name}} lives here so it can be diffed and reviewed.\n"),
             ],
+            create_engine_project: true,
             ..template(
                 "touchdesigner",
                 "TouchDesigner show",
-                "Folders for media, externalised components (.tox) and scripts. Incremental saves and backups are ignored.",
+                "An empty .toe project with folders for media, externalised components (.tox) and scripts. Incremental saves and backups are ignored.",
                 EngineKind::TouchDesigner,
             )
         },

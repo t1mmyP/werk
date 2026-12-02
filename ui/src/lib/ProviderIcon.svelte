@@ -16,7 +16,8 @@
 </script>
 
 <script lang="ts">
-  let { name, size = 18 }: { name: IconName; size?: number } = $props();
+  /** `mono` draws the logo in the text colour instead of the brand colour. */
+  let { name, size = 18, mono = false }: { name: IconName; size?: number; mono?: boolean } = $props();
   const icon = $derived(ICONS[name]);
 </script>
 
@@ -27,7 +28,7 @@
   viewBox="0 0 24 24"
   width={size}
   height={size}
-  fill={icon.color}
+  fill={mono ? "currentColor" : icon.color}
 >
   <path d={icon.path} />
 </svg>

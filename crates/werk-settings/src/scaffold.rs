@@ -239,7 +239,15 @@ mod tests {
         let tpl = builtin::templates().into_iter().find(|t| t.id == "builtin.touchdesigner").unwrap();
         let program = builtin::program(EngineKind::TouchDesigner);
         let vars = Vars::new("Night Show", EngineKind::TouchDesigner, Some("2025.33230".into()));
-        let out = scaffold(&root, &tpl, &program, &vars, None, None).unwrap();
+        // A Windows-style install: bin/TouchDesigner.exe next to Samples/.
+        let install = t.path().join("TouchDesigner");
+        let base = install.join("Samples/Setup/Base");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(install.join("bin")).unwrap();
+        std::fs::write(base.join("NewProject.toe"), b"toe").unwrap();
+        let exe = install.join("bin/TouchDesigner.exe");
+        let out = scaffold(&root, &tpl, &program, &vars, Some(&exe), None).unwrap();
+        assert_eq!(std::fs::read(root.join("NightShow.toe")).unwrap(), b"toe");
         assert!(root.join("Media/.gitkeep").is_file());
         assert!(!root.join("Scripts/.gitkeep").exists(), "Scripts has a README");
         assert!(std::fs::read_to_string(root.join("README.md")).unwrap().starts_with("# Night Show"));
@@ -248,7 +256,8 @@ mod tests {
         assert!(std::fs::read_to_string(root.join(".gitignore")).unwrap().contains("Backup/"));
         let file = werk_project::load(&root).unwrap().unwrap();
         assert_eq!(file.project.name.as_deref(), Some("Night Show"));
-        assert_eq!(out.engine.unwrap().version.as_deref(), Some("2025.33230"));
+        let e = out.engine.unwrap();
+        assert_eq!((e.version.as_deref(), e.project_file.as_deref()), (Some("2025.33230"), Some("NightShow.toe")));
     }
 
     #[test]

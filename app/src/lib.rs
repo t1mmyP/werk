@@ -107,8 +107,9 @@ where
 struct Environment {
     git_version: Option<String>,
     lfs_version: Option<String>,
-    /// werk.'s own version, e.g. `0.1.2`.
-    app_version: &'static str,
+    /// werk.'s own version from `tauri.conf.json`, e.g. `0.1.2` or
+    /// `0.1.3-nightly.20261130.42`.
+    app_version: String,
     /// "dev", "nightly" or "stable"; see [`build_channel`].
     channel: &'static str,
 }
@@ -116,12 +117,16 @@ struct Environment {
 /// Which kind of build is running: `dev` for debug builds (`tauri dev`),
 /// `nightly` when the build sets `WERK_CHANNEL=nightly` or the version carries a
 /// `-nightly` pre-release tag, otherwise `stable` (tagged releases).
-fn build_channel() -> &'static str {
+///
+/// `version` is the app version from `tauri.conf.json` (what the updater
+/// compares), not `CARGO_PKG_VERSION`: the nightly workflow only rewrites the
+/// former, so the crate version stays at the last stable release.
+fn build_channel(version: &str) -> &'static str {
     if cfg!(debug_assertions) {
         return "dev";
     }
     let declared = option_env!("WERK_CHANNEL").unwrap_or_default();
-    if declared.eq_ignore_ascii_case("nightly") || env!("CARGO_PKG_VERSION").contains("nightly") {
+    if declared.eq_ignore_ascii_case("nightly") || version.contains("-nightly") {
         "nightly"
     } else if declared.eq_ignore_ascii_case("dev") {
         "dev"
@@ -131,16 +136,15 @@ fn build_channel() -> &'static str {
 }
 
 #[tauri::command]
-async fn environment() -> Environment {
-    let (app_version, channel) = (env!("CARGO_PKG_VERSION"), build_channel());
-    tauri::async_runtime::spawn_blocking(move || Environment {
-        git_version: werk_git::git_version().ok(),
-        lfs_version: werk_git::GitCli::new(".").lfs_version(),
-        app_version,
-        channel,
+async fn environment(app: tauri::AppHandle) -> Environment {
+    let app_version = app.package_info().version.to_string();
+    let channel = build_channel(&app_version);
+    let (git_version, lfs_version) = tauri::async_runtime::spawn_blocking(|| {
+        (werk_git::git_version().ok(), werk_git::GitCli::new(".").lfs_version())
     })
     .await
-    .unwrap_or(Environment { git_version: None, lfs_version: None, app_version, channel })
+    .unwrap_or((None, None));
+    Environment { git_version, lfs_version, app_version, channel }
 }
 
 /// Assigns an account to a repository that has none yet (cloned outside werk.,
@@ -1001,6 +1005,8 @@ pub fn run() {
             project::save_project_meta,
             project::project_engine_status,
             project::launch_project,
+            project::lfs_status,
+            project::set_lfs_enabled,
             settings::open_settings,
             settings::list_programs,
             settings::save_program,

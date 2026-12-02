@@ -3,6 +3,8 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import AccountsView from "../lib/AccountsView.svelte";
+  import Icon, { type IconName } from "../lib/Icon.svelte";
+  import ProviderIcon from "../lib/ProviderIcon.svelte";
   import WindowControls from "../lib/WindowControls.svelte";
   import { dragRegion, isMac } from "../lib/window";
   import { announceSettingsChanged, type SettingsSection } from "../lib/settingsApi";
@@ -11,12 +13,13 @@
   import TemplatesPane from "./TemplatesPane.svelte";
   import UpdatesPane from "./UpdatesPane.svelte";
 
-  const SECTIONS: { id: SettingsSection; label: string; icon: string; desc: string }[] = [
-    { id: "general", label: "General", icon: "⚙", desc: "Locations and defaults" },
-    { id: "accounts", label: "Git accounts", icon: "◉", desc: "GitHub, GitLab, …" },
-    { id: "programs", label: "Programs", icon: "▣", desc: "Engines and git setup" },
-    { id: "templates", label: "Templates", icon: "❒", desc: "Starting points for projects" },
-    { id: "updates", label: "Updates", icon: "↻", desc: "New versions of werk." },
+  // "git" is the Git logo (drawn in the text colour), the rest are line icons.
+  const SECTIONS: { id: SettingsSection; label: string; icon: IconName | "git"; desc: string }[] = [
+    { id: "general", label: "General", icon: "settings", desc: "Locations and defaults" },
+    { id: "accounts", label: "Git accounts", icon: "git", desc: "GitHub, GitLab, …" },
+    { id: "programs", label: "Programs", icon: "appWindow", desc: "Engines and git setup" },
+    { id: "templates", label: "Templates", icon: "template", desc: "Starting points for projects" },
+    { id: "updates", label: "Updates", icon: "fetch", desc: "New versions of werk." },
   ];
 
   function fromHash(): SettingsSection {
@@ -53,7 +56,9 @@
     <div class="title">Settings</div>
     {#each SECTIONS as s (s.id)}
       <button class="nav-item" class:active={section === s.id} onclick={() => (section = s.id)}>
-        <span class="icon">{s.icon}</span>
+        <span class="icon">
+          {#if s.icon === "git"}<ProviderIcon name="git" size={16} mono />{:else}<Icon name={s.icon} size={16} />{/if}
+        </span>
         <span class="nav-text">
           <span class="nav-label">{s.label}</span>
           <span class="dim small">{s.desc}</span>
@@ -139,7 +144,9 @@
   }
   .icon {
     width: 18px;
-    text-align: center;
+    display: flex;
+    justify-content: center;
+    flex: none;
     color: var(--text-dim);
   }
   .nav-item.active .icon {

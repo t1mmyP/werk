@@ -9,7 +9,7 @@ use werk_accounts::Store;
 use werk_git::Repo;
 use werk_project::{DetectOptions, Engine, EngineKind, ProjectFile, ProjectSection};
 
-use crate::{blocking, current_repo, err, AppState, CmdResult};
+use crate::{blocking, current_repo, err, open_with_auth, updater, AppState, CmdResult};
 
 /// Icons larger than this are skipped rather than inlined into the page.
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
@@ -504,4 +504,148 @@ pub async fn launch_project(state: State<'_, AppState>, installation_id: Option<
         Ok(())
     })
     .await
+}
+
+// ---- Git LFS -----------------------------------------------------------------
+
+/// Git LFS in the open repository (project settings toggle).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsStatus {
+    /// `git lfs version`, `None` when Git LFS is not installed on this computer.
+    version: Option<String>,
+    /// The LFS filter is configured and the repository's hooks call `git lfs`.
+    enabled: bool,
+    /// Patterns `.gitattributes` stores with LFS.
+    patterns: Vec<String>,
+    /// Patterns werk. adds when LFS is turned on and `.gitattributes` has none
+    /// (the defaults of the project's program).
+    suggested: Vec<String>,
+    /// After turning LFS on: `git lfs pull` downloaded the files.
+    pulled: bool,
+    /// After turning LFS on: why `git lfs pull` failed (LFS itself is set up).
+    pull_error: Option<String>,
+}
+
+const GITATTRIBUTES: &str = ".gitattributes";
+
+/// Patterns of `.gitattributes` lines that route files through the LFS filter.
+fn lfs_patterns(root: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(root.join(GITATTRIBUTES)).unwrap_or_default();
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace();
+            let pattern = parts.next()?;
+            parts.any(|a| a == "filter=lfs").then(|| pattern.to_string())
+        })
+        .collect()
+}
+
+fn lfs_enabled(cli: &werk_git::GitCli, root: &Path) -> bool {
+    let filter = cli.run(&["config", "--get", "filter.lfs.clean"]).is_ok_and(|s| !s.trim().is_empty());
+    let hook = cli
+        .run(&["rev-parse", "--git-path", "hooks/pre-push"])
+        .ok()
+        .map(|p| git_path(root, p.trim()))
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .is_some_and(|s| s.contains("git lfs") || s.contains("git-lfs"));
+    filter && hook
+}
+
+/// `rev-parse --git-path` answers relative to the working directory.
+fn git_path(root: &Path, path: &str) -> PathBuf {
+    let p = Path::new(path);
+    if p.is_absolute() { p.to_path_buf() } else { root.join(p) }
+}
+
+/// Default LFS patterns (and which of them are lockable) for the project's program.
+fn default_lfs(settings: &werk_settings::SettingsStore, root: &Path) -> (Vec<String>, Vec<String>) {
+    let kind = project_engine(root).map(|e| e.kind).unwrap_or(EngineKind::Generic);
+    settings.program(kind, false).map(|p| (p.lfs_patterns, p.lockable_patterns)).unwrap_or_default()
+}
+
+fn read_lfs_status(settings: &werk_settings::SettingsStore, root: &Path) -> LfsStatus {
+    let cli = werk_git::GitCli::new(root);
+    let version = cli.lfs_version();
+    let patterns = lfs_patterns(root);
+    let suggested = if patterns.is_empty() { default_lfs(settings, root).0 } else { Vec::new() };
+    LfsStatus {
+        enabled: version.is_some() && lfs_enabled(&cli, root),
+        version,
+        patterns,
+        suggested,
+        pulled: false,
+        pull_error: None,
+    }
+}
+
+#[tauri::command]
+pub async fn lfs_status(state: State<'_, AppState>) -> CmdResult<LfsStatus> {
+    let root = current_repo(&state)?;
+    let settings = state.settings.clone();
+    blocking(move || Ok(read_lfs_status(&settings, &root))).await
+}
+
+/// Turns Git LFS on (`git lfs install --local`, plus the program's default
+/// patterns in `.gitattributes` when it tracks nothing yet) or off
+/// (`git lfs uninstall --local`; `.gitattributes` is left as it is).
+/// Turning it on also runs `git lfs pull` with the project's account, so files
+/// cloned as LFS pointers are replaced by their content; a failed download is
+/// reported in `pull_error` without undoing the setup.
+#[tauri::command]
+pub async fn set_lfs_enabled(state: State<'_, AppState>, enabled: bool) -> CmdResult<LfsStatus> {
+    let root = current_repo(&state)?;
+    let settings = state.settings.clone();
+    let store = state.store.clone();
+    blocking(move || {
+        let _busy = updater::GitBusy::start();
+        let cli = werk_git::GitCli::new(&root);
+        if cli.lfs_version().is_none() {
+            return Err("Git LFS is not installed on this computer. Install it from https://git-lfs.com first.".into());
+        }
+        if enabled {
+            cli.run(&["lfs", "install", "--local"]).map_err(err)?;
+            if lfs_patterns(&root).is_empty() {
+                let (lfs, lockable) = default_lfs(&settings, &root);
+                append_lfs_attributes(&root, &lfs, &lockable)?;
+            }
+        } else {
+            cli.run(&["lfs", "uninstall", "--local"]).map_err(err)?;
+        }
+        let mut status = read_lfs_status(&settings, &root);
+        if enabled && !status.patterns.is_empty() && has_remote(&root) {
+            match open_with_auth(&store, &root).and_then(|repo| repo.cli().run(&["lfs", "pull"]).map_err(err)) {
+                Ok(_) => status.pulled = true,
+                Err(e) => status.pull_error = Some(e),
+            }
+        }
+        Ok(status)
+    })
+    .await
+}
+
+fn has_remote(root: &Path) -> bool {
+    Repo::open(root).and_then(|r| r.remote_urls()).is_ok_and(|r| r.iter().any(|(_, url)| !url.is_empty()))
+}
+
+fn append_lfs_attributes(root: &Path, lfs: &[String], lockable: &[String]) -> CmdResult<()> {
+    if lfs.is_empty() {
+        return Ok(());
+    }
+    let path = root.join(GITATTRIBUTES);
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str("# Git LFS\n");
+    for p in lfs {
+        let lock = if lockable.contains(p) { " lockable" } else { "" };
+        text.push_str(&format!("{p} filter=lfs diff=lfs merge=lfs -text{lock}\n"));
+    }
+    std::fs::write(&path, text).map_err(err)
 }

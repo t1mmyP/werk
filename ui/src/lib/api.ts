@@ -754,7 +754,24 @@ export const api = {
   saveProjectMeta: (meta: ProjectMeta) => invoke<void>("save_project_meta", { meta }),
   projectEngineStatus: () => invoke<EngineStatus>("project_engine_status"),
   launchProject: (installationId: string | null) => invoke<void>("launch_project", { installationId }),
+  lfsStatus: () => invoke<LfsStatus>("lfs_status"),
+  setLfsEnabled: (enabled: boolean) => invoke<LfsStatus>("set_lfs_enabled", { enabled }),
 };
+
+/** Git LFS in the open repository. */
+export interface LfsStatus {
+  /** `git lfs version`, null when Git LFS is not installed. */
+  version: string | null;
+  enabled: boolean;
+  /** Patterns `.gitattributes` stores with LFS. */
+  patterns: string[];
+  /** Defaults added on enable when nothing is tracked yet. */
+  suggested: string[];
+  /** After enabling: `git lfs pull` downloaded the files. */
+  pulled: boolean;
+  /** After enabling: why `git lfs pull` failed (LFS itself is set up). */
+  pullError: string | null;
+}
 
 // ---- project home ----
 
