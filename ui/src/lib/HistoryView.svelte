@@ -41,6 +41,8 @@
     remotes = [],
     canPush = false,
     focus = null,
+    selectedBranch = null,
+    onSelectBranch,
     onOpenChanges,
     onChanged,
     onError,
@@ -56,6 +58,10 @@
     canPush?: boolean;
     /** A commit to select and scroll to (sidebar clicks); a new object reveals again. */
     focus?: { id: string } | null;
+    /** The highlighted branch (full name): its commits stay in colour, the rest turns grey. */
+    selectedBranch?: string | null;
+    /** A click on a branch label selects that branch (null: none). */
+    onSelectBranch: (name: string | null) => void;
     /** Clicking the "Uncommitted changes" row opens the Changes tab. */
     onOpenChanges: () => void;
     onChanged: () => Promise<void>;
@@ -133,7 +139,15 @@
   const mainRemote = $derived(upstreamRemote ?? remotes.find((r) => r.name === "origin") ?? remotes[0] ?? null);
 
   type Label =
-    | { kind: "branch"; name: string; head: boolean; remotes: { name: string; icon: HostIcon }[]; ahead: number; behind: number }
+    | {
+        kind: "branch";
+        name: string;
+        head: boolean;
+        /** `ref`: the full remote branch name, e.g. "origin/main". */
+        remotes: { name: string; ref: string; icon: HostIcon }[];
+        ahead: number;
+        behind: number;
+      }
     | { kind: "remote"; name: string; remote: string; icon: HostIcon }
     | { kind: "tag"; name: string }
     | { kind: "detached" };
@@ -160,7 +174,7 @@
         head: l.isHead,
         remotes: matches.map((m) => {
           const r = remoteOf(m.name);
-          return { name: r?.name ?? m.name, icon: r?.icon ?? "git" };
+          return { name: r?.name ?? m.name, ref: m.name, icon: r?.icon ?? "git" };
         }),
         ahead: b?.ahead ?? 0,
         behind: b?.behind ?? 0,
@@ -179,6 +193,67 @@
     for (const t of c.refs) if (t.kind === "tag") out.push({ kind: "tag", name: t.name });
     return out;
   }
+
+  // ---- The selected branch: its commits and graph lines in colour, the rest grey ----
+
+  /** Full branch name a label stands for (null: tags, detached HEAD). */
+  function labelRef(l: Label): string | null {
+    if (l.kind === "branch") return l.name;
+    if (l.kind === "remote") return l.remote ? `${l.remote}/${l.name}` : l.name;
+    return null;
+  }
+
+  /** The label shows the selected branch (a local label also counts for its remote parts). */
+  function labelSelected(l: Label): boolean {
+    if (!selectedBranch) return false;
+    if (labelRef(l) === selectedBranch) return true;
+    return l.kind === "branch" && l.remotes.some((r) => r.ref === selectedBranch);
+  }
+
+  function clickLabel(l: Label) {
+    const ref = labelRef(l);
+    if (!ref) return;
+    // The row click that follows selects the commit.
+    onSelectBranch(labelSelected(l) ? null : ref);
+  }
+
+  /**
+   * The selected branch's own commits (first-parent line from its tip, so merged
+   * feature branches stay grey), and per row which graph segments belong to it.
+   * Lanes are replayed top to bottom: a lane is lit while it carries the edge
+   * from a highlighted commit to its first parent.
+   */
+  const highlight = $derived.by(() => {
+    const b = selectedBranch ? branches.find((x) => x.name === selectedBranch) : null;
+    if (!b?.target) return null;
+    const byId = new Map(rows.map((r) => [r.commit.id, r]));
+    const commits = new Set<string>();
+    for (let r = byId.get(b.target); r && !commits.has(r.commit.id); r = byId.get(r.commit.parents[0])) {
+      commits.add(r.commit.id);
+    }
+    if (b.kind === "local" && b.isHead && hasWorktreeRow) commits.add(WORKTREE_ID);
+    let lit: boolean[] = [];
+    const segs = rows.map((r) => {
+      const next: boolean[] = [];
+      const mine = commits.has(r.commit.id);
+      // "out" segments come in parent order: the first one leads to the first parent.
+      let firstOut = true;
+      const out = r.segments.map((s) => {
+        if (s.kind === "out") {
+          const on = mine && firstOut;
+          firstOut = false;
+          next[s.to] ||= on;
+          return on;
+        }
+        const on = !!lit[s.from];
+        if (s.kind === "pass") next[s.to] ||= on;
+        return on;
+      });
+      lit = next;
+      return out;
+    });
+    return { commits, segs };
+  });
 
   let selectedId = $state<string | null>(null);
   let details = $state<CommitDetails | null>(null);
@@ -496,6 +571,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && selectedBranch) return onSelectBranch(null);
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     const i = commitRows.findIndex((r) => r.commit.id === selectedId);
@@ -507,11 +583,17 @@
   }
 </script>
 
-{#snippet label(l: Label)}
+{#snippet label(l: Label, onBranch: boolean)}
   {#if l.kind === "branch"}
     <span
-      class="ref ref-local"
+      class="ref ref-local branch-ref"
       class:head={l.head}
+      class:picked={labelSelected(l)}
+      class:faded={highlight && !labelSelected(l)}
+      role="button"
+      tabindex="-1"
+      onclick={() => clickLabel(l)}
+      onkeydown={() => {}}
       title={l.head
         ? `${l.name} – your current branch${l.remotes.length ? `, same as ${l.remotes.map((r) => `${r.name}/${l.name}`).join(", ")}` : ""}`
         : l.remotes.length
@@ -529,16 +611,24 @@
       {/each}
     </span>
   {:else if l.kind === "remote"}
-    <span class="ref ref-remote" title="{l.remote ? `${l.remote}/` : ''}{l.name} – branch on the remote, no local branch here">
+    <span
+      class="ref ref-remote branch-ref"
+      class:picked={labelSelected(l)}
+      class:faded={highlight && !labelSelected(l)}
+      role="button"
+      tabindex="-1"
+      onclick={() => clickLabel(l)}
+      onkeydown={() => {}}
+      title="{l.remote ? `${l.remote}/` : ''}{l.name} – branch on the remote, no local branch here">
       <span class="ref-main">
         <ProviderIcon name={l.icon} size={10} />
         {#if l.remote}<span class="ref-prefix">{l.remote}/</span>{/if}{l.name}
       </span>
     </span>
   {:else if l.kind === "tag"}
-    <span class="ref ref-tag" title="Tag {l.name}"><span class="ref-main"><Icon name="tag" size={11} />{l.name}</span></span>
+    <span class="ref ref-tag" class:faded={highlight && !onBranch} title="Tag {l.name}"><span class="ref-main"><Icon name="tag" size={11} />{l.name}</span></span>
   {:else}
-    <span class="ref ref-detached" title="HEAD is detached: you are on this commit, not on a branch">
+    <span class="ref ref-detached" class:faded={highlight && !onBranch} title="HEAD is detached: you are on this commit, not on a branch">
       <span class="ref-main">HEAD</span>
     </span>
   {/if}
@@ -640,6 +730,7 @@
       {#if row.commit.id === WORKTREE_ID}
         <div
           class="row worktree"
+          class:dimmed={highlight && !highlight.commits.has(WORKTREE_ID)}
           role="option"
           aria-selected="false"
           tabindex="-1"
@@ -648,7 +739,7 @@
           onkeydown={() => {}}
         >
           <span class="push-dot"></span>
-          <GraphCell {row} {lanes} worktree />
+          <GraphCell {row} {lanes} worktree lit={highlight?.segs[i]} />
           <div class="summary">
             <span class="text">Uncommitted changes</span>
             {#if changeSummary.conflicted}<span class="count-chip conflicted">{changeSummary.conflicted} conflicted</span>{/if}
@@ -667,6 +758,7 @@
           class:selected={row.commit.id === selectedId}
           class:unpushed={!row.commit.pushed}
           class:is-head={row.commit.id === headId}
+          class:dimmed={highlight && !highlight.commits.has(row.commit.id)}
           role="option"
           aria-selected={row.commit.id === selectedId}
           tabindex="-1"
@@ -675,10 +767,17 @@
           onkeydown={() => {}}
         >
           <span class="push-dot" title={row.commit.pushed ? undefined : "Not pushed yet"}></span>
-          <GraphCell {row} {lanes} head={row.commit.id === headId} dashed={dashedRows.has(i)} />
+          <GraphCell
+            {row}
+            {lanes}
+            head={row.commit.id === headId}
+            dashed={dashedRows.has(i)}
+            lit={highlight?.segs[i]}
+            dim={!!highlight && !highlight.commits.has(row.commit.id)}
+          />
           <div class="summary">
             {#each labelsOf(row.commit) as l}
-              {@render label(l)}
+              {@render label(l, !!highlight?.commits.has(row.commit.id))}
             {/each}
             <span class="text">{row.commit.summary}</span>
           </div>
@@ -980,6 +1079,32 @@
   }
   .row.worktree {
     cursor: pointer;
+  }
+  /* A branch is selected: labels can be clicked; other branches and commits go grey. */
+  .branch-ref {
+    cursor: pointer;
+  }
+  .ref.picked {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .ref.faded {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+  .ref.faded:hover {
+    opacity: 0.8;
+  }
+  .row.dimmed .text,
+  .row.dimmed .author,
+  .row.dimmed .date,
+  .row.dimmed .sha,
+  .row.dimmed .push-dot,
+  .row.dimmed .count-chip {
+    opacity: 0.35;
+  }
+  .row.dimmed .text {
+    color: var(--text-dim);
+    font-weight: 400;
   }
   .row.worktree .text {
     font-style: italic;

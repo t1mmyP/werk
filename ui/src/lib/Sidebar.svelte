@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { ask } from "@tauri-apps/plugin-dialog";
   import {
     api,
@@ -31,6 +31,8 @@
     onError,
     onManagePrograms,
     onReveal,
+    selectedBranch = null,
+    onSelectBranch,
     onPush,
   }: {
     info: RepoInfo;
@@ -45,6 +47,10 @@
     onManagePrograms: () => void;
     /** Selects a commit in the History tab. */
     onReveal: (commitId: string) => void;
+    /** The highlighted branch (full name, e.g. "origin/main"). */
+    selectedBranch?: string | null;
+    /** Selects a branch (null: none) and shows its newest commit in History. */
+    onSelectBranch: (name: string | null) => void;
     /** Opens the push dialog for a local branch. */
     onPush: (branch: string) => void;
   } = $props();
@@ -232,6 +238,38 @@
         remote.filter((b) => splitRemote(b.name).remote === name).map((b) => ({ path: splitRemote(b.name).branch, item: b })),
       ),
     }));
+  });
+
+  /** A click selects the branch; clicking the selected one again clears it. */
+  const pick = (b: BranchInfo) => onSelectBranch(selectedBranch === b.name ? null : b.name);
+
+  // A branch selected elsewhere (History labels): open its section and folders, scroll to it.
+  let scrollEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const name = selectedBranch;
+    if (!name) return;
+    untrack(() => {
+      const b = branches.find((x) => x.name === name);
+      if (!b) return;
+      const keys: string[] = [];
+      if (b.kind === "local") {
+        keys.push("branches");
+        const parts = b.name.split("/");
+        for (let i = 1; i < parts.length; i++) keys.push(`b/${parts.slice(0, i).join("/")}`);
+      } else {
+        const { remote: r, branch } = splitRemote(b.name);
+        keys.push("remotes", `r:${r}`);
+        const parts = branch.split("/");
+        for (let i = 1; i < parts.length; i++) keys.push(`r:${r}/${parts.slice(0, i).join("/")}`);
+      }
+      if (keys.some((k) => collapsed.has(k))) {
+        keys.forEach((k) => collapsed.delete(k));
+        saveCollapsed();
+      }
+      requestAnimationFrame(() =>
+        scrollEl?.querySelector(`[data-branch="${CSS.escape(name)}"]`)?.scrollIntoView({ block: "nearest" }),
+      );
+    });
   });
 
   const count = <T,>(n: TreeNode<T>): number => n.items.length + n.dirs.reduce((s, d) => s + count(d), 0);
@@ -423,7 +461,7 @@
     {/if}
   </div>
 
-  <div class="scroll">
+  <div class="scroll" bind:this={scrollEl}>
     {@render section("branches", "Branches", local.length, branchesBody, newBranchButton)}
     {@render section("remotes", "Remotes", remoteGroups.length, remotesBody, addRemoteButton)}
     {@render section("tags", "Tags", tags.length, tagsBody)}
@@ -483,8 +521,10 @@
   {#each n.items as { label, item: b } (b.name)}
     <li
       class:head={b.isHead}
+      class:selected={selectedBranch === b.name}
+      data-branch={b.name}
       style:padding-left="{8 + depth * 12}px"
-      onclick={() => b.target && onReveal(b.target)}
+      onclick={() => pick(b)}
       ondblclick={() => !b.isHead && run(() => api.checkout(b.name, false))}
       oncontextmenu={(e) => localMenu(e, b)}
       title={`${b.name}${b.upstream ? ` – tracks ${b.upstream}` : " – no upstream"}\nDouble-click to check out, right-click for more`}
@@ -504,8 +544,10 @@
   {/each}
   {#each n.items as { label, item: b } (b.name)}
     <li
+      class:selected={selectedBranch === b.name}
+      data-branch={b.name}
       style:padding-left="{8 + depth * 12}px"
-      onclick={() => b.target && onReveal(b.target)}
+      onclick={() => pick(b)}
       ondblclick={() => checkoutRemote(b)}
       oncontextmenu={(e) => remoteBranchMenu(e, b)}
       title="{b.name}&#10;Double-click to check out, right-click for more"
@@ -824,6 +866,14 @@
   }
   li.head {
     font-weight: 700;
+  }
+  li.selected,
+  li.selected:hover {
+    background: var(--selection);
+    color: var(--text);
+  }
+  li.selected .bname {
+    color: var(--text);
   }
   .dot {
     width: 12px;

@@ -57,6 +57,10 @@
   let pushing = $state<{ branch: string; force: boolean } | null>(null);
   /** Commit the History tab should select (sidebar clicks); a new object reveals again. */
   let historyFocus = $state<{ id: string } | null>(null);
+  /** Branch picked in the sidebar or on a History label (full ref name, e.g. "main" or "origin/main"). */
+  let selectedBranch = $state<string | null>(null);
+  /** Cleared once the branch is gone (deleted, renamed, pruned on fetch). */
+  const activeBranch = $derived(selectedBranch && branches.some((b) => b.name === selectedBranch) ? selectedBranch : null);
   /** The project's remotes with their host icon (history labels and header). */
   let remotes = $state<RemoteHost[]>([]);
   let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "releases" | "settings">("home");
@@ -374,6 +378,16 @@
     historyFocus = { id };
   }
 
+  /**
+   * Selects a branch (null: none). From the sidebar its newest commit is revealed
+   * in the History tab; History labels select their row themselves.
+   */
+  function selectBranch(name: string | null, reveal = true) {
+    selectedBranch = name;
+    const target = name ? branches.find((b) => b.name === name)?.target : null;
+    if (reveal && target) revealCommit(target);
+  }
+
   function remember(path: string) {
     recent = dedupe([path, ...recent]).slice(0, RECENT_MAX);
     localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
@@ -512,6 +526,7 @@
     info = null;
     problem = null;
     reveal = null;
+    selectedBranch = null;
     activity = null;
     status = [];
     branches = [];
@@ -638,6 +653,8 @@
         onError={showError}
         onManagePrograms={() => openSettings("programs")}
         onReveal={revealCommit}
+        selectedBranch={activeBranch}
+        onSelectBranch={selectBranch}
         onPush={(b) => openPush(false, b)}
       />
       <main>
@@ -654,6 +671,8 @@
             {remotes}
             canPush={info.remotes.length > 0}
             focus={historyFocus}
+            selectedBranch={activeBranch}
+            onSelectBranch={(name) => selectBranch(name, false)}
             onOpenChanges={() => (tab = "changes")}
             onChanged={refresh}
             onError={showError}
