@@ -10,6 +10,7 @@
     type Account,
     type EditorInfo,
     type EngineKind,
+    type LfsStatus,
     type ProjectMeta,
     type ProjectMetaView,
     type ProjectSettings,
@@ -41,6 +42,9 @@
   let editorsLoaded = $state(false);
   let meta = $state<ProjectMeta | null>(null);
   let busy = $state(false);
+  let lfs = $state<LfsStatus | null>(null);
+  let lfsBusy = $state(false);
+  let lfsMessage = $state<{ ok: boolean; text: string } | null>(null);
   let message = $state<{ ok: boolean; text: string } | null>(null);
 
   onMount(load);
@@ -49,6 +53,7 @@
     try {
       // Editors load on their own so a slow lookup never holds up the form.
       loadEditors();
+      api.lfsStatus().then((s) => (lfs = s)).catch(() => (lfs = null));
       [view, accounts, metaView] = await Promise.all([
         api.projectSettings(),
         api.listAccounts(),
@@ -110,6 +115,31 @@
       detected.kind === meta.engine.kind &&
       detected.version !== meta.engine.version,
   );
+
+  async function toggleLfs(enabled: boolean) {
+    lfsBusy = true;
+    lfsMessage = null;
+    const hadPatterns = !!lfs?.patterns.length;
+    try {
+      lfs = await api.setLfsEnabled(enabled);
+      if (!enabled) {
+        lfsMessage = { ok: true, text: "Git LFS hooks removed from this repository" };
+      } else if (lfs.pullError) {
+        lfsMessage = { ok: false, text: `Git LFS is set up, but downloading the LFS files failed: ${lfs.pullError}` };
+      } else {
+        const parts = ["Git LFS is set up"];
+        if (lfs.pulled) parts.push("LFS files downloaded");
+        if (!hadPatterns) parts.push("commit .gitattributes so your team uses the same patterns");
+        lfsMessage = { ok: true, text: parts.join(" — ") };
+      }
+      onSaved();
+    } catch (e) {
+      lfsMessage = { ok: false, text: errorText(e) };
+      lfs = await api.lfsStatus().catch(() => lfs);
+    } finally {
+      lfsBusy = false;
+    }
+  }
 
   async function setUp() {
     busy = true;
@@ -222,6 +252,49 @@
       {:else if !editors.length}
         <p class="dim small">No editor found on this computer.</p>
       {/if}
+    </section>
+
+    <section>
+      <div class="row">
+        <div>
+          <h3>Git LFS</h3>
+          <p class="dim small">
+            Stores large binary files (textures, models, .uasset, .toe, …) outside the git history. Sets up the LFS
+            hooks of this repository on this computer.
+          </p>
+        </div>
+        <label class="switch" title={lfs?.version ? "" : "Git LFS is not installed"}>
+          <input
+            type="checkbox"
+            checked={lfs?.enabled ?? false}
+            disabled={lfsBusy || !lfs?.version}
+            onchange={(e) => toggleLfs((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span class="slider"></span>
+        </label>
+      </div>
+      {#if lfs && !lfs.version}
+        <p class="warn small">
+          Git LFS is not installed on this computer. Install it from <span class="mono">git-lfs.com</span>, then reopen
+          this page.
+        </p>
+      {:else if lfs?.patterns.length}
+        <p class="dim small">Tracked in <code>.gitattributes</code>:</p>
+        <div class="patterns">
+          {#each lfs.patterns as p}<span class="mono pattern">{p}</span>{/each}
+        </div>
+      {:else if lfs && !lfs.enabled && lfs.suggested.length}
+        <p class="dim small">
+          Turning it on adds these patterns to <code>.gitattributes</code>:
+        </p>
+        <div class="patterns">
+          {#each lfs.suggested as p}<span class="mono pattern">{p}</span>{/each}
+        </div>
+      {:else if lfs?.enabled}
+        <p class="dim small">No patterns tracked in <code>.gitattributes</code> yet.</p>
+      {/if}
+      {#if lfsBusy}<p class="dim small">Setting up Git LFS and downloading files…</p>{/if}
+      {#if lfsMessage}<div class="msg" class:ok={lfsMessage.ok}>{lfsMessage.text}</div>{/if}
     </section>
 
     <section>
@@ -430,6 +503,75 @@
   .fields {
     flex: 1;
     min-width: 0;
+  }
+  .row {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+  .patterns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  .pattern {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-3);
+    border: 1px solid var(--border);
+  }
+  label.switch {
+    position: relative;
+    display: inline-block;
+    flex: none;
+    width: 34px;
+    height: 20px;
+    margin: 2px 0 0;
+    cursor: pointer;
+  }
+  .switch input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+  .slider {
+    position: absolute;
+    inset: 0;
+    border-radius: 10px;
+    background: var(--bg-3);
+    border: 1px solid var(--border);
+    transition: background 0.15s;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    left: 2px;
+    top: 2px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    transition: transform 0.15s, background 0.15s;
+  }
+  .switch input:checked + .slider {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .switch input:checked + .slider::before {
+    transform: translateX(14px);
+    background: #fff;
+  }
+  .switch input:disabled + .slider {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .switch input:focus-visible + .slider {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   select {
     font: inherit;

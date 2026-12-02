@@ -1001,6 +1001,8 @@ pub fn run() {
             project::save_project_meta,
             project::project_engine_status,
             project::launch_project,
+            project::lfs_status,
+            project::set_lfs_enabled,
             settings::open_settings,
             settings::list_programs,
             settings::save_program,
