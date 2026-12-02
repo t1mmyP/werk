@@ -64,7 +64,8 @@ pub fn list(kind: EngineKind, exe: Option<&Path>) -> Vec<EnginePreset> {
             None => Vec::new(),
         },
         EngineKind::Godot => vec![EnginePreset::blank("A project.godot with the Forward+ renderer.")],
-        _ => Vec::new(),
+        EngineKind::TouchDesigner => vec![EnginePreset::blank("An empty .toe – the file TouchDesigner itself starts a new project from.")],
+        EngineKind::Generic => Vec::new(),
     }
 }
 
@@ -95,7 +96,8 @@ pub fn create(kind: EngineKind, exe: Option<&Path>, preset: Option<&str>, dir: &
         },
         EngineKind::Unity => unity_create(exe, preset, dir),
         EngineKind::Godot => godot_create(dir, vars),
-        _ => Ok(()),
+        EngineKind::TouchDesigner => touchdesigner_create(exe, dir, vars),
+        EngineKind::Generic => Ok(()),
     }
 }
 
@@ -573,6 +575,13 @@ fn unreal_fallback(dir: &Path, vars: &Vars) -> Result<()> {
 /// Unreal project names: letters, digits and `_`, starting with a letter, at most 20 characters.
 /// "Moon Fall: Demo!" -> "MoonFallDemo".
 pub fn unreal_name(name: &str) -> String {
+    let mut out = pascal_name(name);
+    out.truncate(20);
+    out
+}
+
+/// "Moon Fall: Demo!" -> "MoonFallDemo": letters, digits and `_`, starting with a letter.
+fn pascal_name(name: &str) -> String {
     let mut out = String::new();
     for word in name.split(|c: char| !c.is_alphanumeric() && c != '_') {
         let mut chars = word.chars();
@@ -595,7 +604,6 @@ pub fn unreal_name(name: &str) -> String {
     if !out.starts_with(|c: char| c.is_ascii_alphabetic()) {
         out.insert(0, 'P');
     }
-    out.truncate(20);
     if out == "P" {
         "MyProject".into()
     } else {
@@ -688,6 +696,41 @@ fn unity_create(exe: Option<&Path>, preset: &str, dir: &Path) -> Result<()> {
         let tail: Vec<&str> = tail.into_iter().rev().collect();
         return Err(Error::Invalid(format!("Unity did not create the project.\n{}", tail.join("\n"))));
     }
+    Ok(())
+}
+
+// --------------------------------------------------------- TouchDesigner ----
+
+/// The empty project TouchDesigner opens for File > New, relative to the install root
+/// (`Derivative/TouchDesigner` on Windows, `TouchDesigner.app/Contents/Resources/tfs` on macOS).
+const TD_NEW_PROJECT: [&str; 4] = ["Samples", "Setup", "Base", "NewProject.toe"];
+
+/// `NewProject.toe` of the installation at `exe` (TouchDesigner.exe, the .app or a file inside it).
+fn touchdesigner_new_project(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors().find_map(|dir| {
+        [dir.to_path_buf(), dir.join("Contents").join("Resources").join("tfs")]
+            .into_iter()
+            .map(|root| TD_NEW_PROJECT.iter().fold(root, |p, part| p.join(part)))
+            .find(|f| f.is_file())
+    })
+}
+
+/// Copies TouchDesigner's own empty project to `<Name>.toe`, so the project
+/// opens as a saved file instead of an untitled one. Without an installation
+/// the newest detected TouchDesigner is used.
+fn touchdesigner_create(exe: Option<&Path>, dir: &Path, vars: &Vars) -> Result<()> {
+    let source = exe.and_then(touchdesigner_new_project).or_else(|| {
+        crate::install::detect(EngineKind::TouchDesigner)
+            .into_iter()
+            .find_map(|i| touchdesigner_new_project(Path::new(&i.path)))
+    });
+    let Some(source) = source else {
+        return Err(Error::Invalid(
+            "TouchDesigner's empty project (Samples/Setup/Base/NewProject.toe) was not found – install TouchDesigner or pick an installation".into(),
+        ));
+    };
+    // No dots: `Name.12.toe` is what TouchDesigner calls its incremental saves.
+    std::fs::copy(source, dir.join(format!("{}.toe", pascal_name(&vars.name))))?;
     Ok(())
 }
 
@@ -841,5 +884,18 @@ fn real_unreal() {
     for id in ["TP_BlankBP", "TP_ThirdPersonBP", "TP_ThirdPerson"] {
         let vars = Vars::new(&format!("Werk Test {id}"), EngineKind::Unreal, version.clone());
         create(EngineKind::Unreal, Some(&exe), Some(id), &out.join(id), &vars).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod td_real {
+    /// `cargo test -p werk-settings -- --ignored` on a machine with TouchDesigner.
+    #[test]
+    #[ignore]
+    fn creates_toe_from_installed_touchdesigner() {
+        let t = tempfile::tempdir().unwrap();
+        let vars = super::Vars::new("Night Show", super::EngineKind::TouchDesigner, None);
+        super::create(super::EngineKind::TouchDesigner, None, None, t.path(), &vars).unwrap();
+        assert!(t.path().join("NightShow.toe").metadata().unwrap().len() > 0);
     }
 }

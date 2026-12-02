@@ -124,7 +124,7 @@
     if (typeof path === "string" && draft) draft.sourceDir = path;
   }
 
-  const canCreateEngine = $derived(draft?.program === "unity" || draft?.program === "godot" || draft?.program === "unreal");
+  const canCreateEngine = $derived(draft?.program === "unity" || draft?.program === "godot" || draft?.program === "unreal" || draft?.program === "touchdesigner");
 </script>
 
 <div class="pane">
@@ -197,7 +197,7 @@
                 &nbsp;
                 <label class="check" class:dim={!canCreateEngine}>
                   <input type="checkbox" bind:checked={draft.createEngineProject} disabled={!canCreateEngine} />
-                  {draft.program === "unity" ? "Let Unity create the project (batch mode)" : draft.program === "godot" ? "Write a project.godot" : draft.program === "unreal" ? "Write a blank .uproject" :"Not available for this program"}
+                  {draft.program === "unity" ? "Let Unity create the project (batch mode)" : draft.program === "godot" ? "Write a project.godot" : draft.program === "unreal" ? "Write a blank .uproject" : draft.program === "touchdesigner" ? "Create an empty .toe" : "Not available for this program"}
                 </label>
               </div>
             </div>
