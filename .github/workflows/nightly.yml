@@ -167,6 +167,8 @@ jobs:
 
       - uses: tauri-apps/tauri-action@v0
         env:
+          # Baked into the binary (app/build.rs, `build_channel` in app/src/lib.rs).
+          WERK_CHANNEL: nightly
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
