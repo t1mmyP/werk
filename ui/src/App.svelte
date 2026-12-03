@@ -649,6 +649,7 @@
         {tags}
         {stashes}
         remotes={remoteList}
+        remoteHosts={remotes}
         onChanged={refresh}
         onError={showError}
         onManagePrograms={() => openSettings("programs")}

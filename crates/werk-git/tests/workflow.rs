@@ -379,7 +379,15 @@ fn remotes_tags_and_force_push() {
     assert_eq!(v1.message.as_deref(), Some("Release one"));
     assert_eq!(v1.target, repo.info().unwrap().head_commit.unwrap());
 
+    let local = |repo: &werk_git::Repo| repo.branches().unwrap().into_iter().find(|b| b.name == branch).unwrap();
+    assert!(!local(&repo).upstream_gone);
+
+    // Deleted on the remote: the local branch still names it as upstream, now "gone".
     repo.cli().delete_remote_branch("origin", "published").unwrap();
+    let after = local(&repo);
+    assert_eq!(after.upstream, None);
+    assert!(after.upstream_gone);
+
     repo.cli().remote_remove("origin").unwrap();
     assert!(repo.remotes_info().unwrap().is_empty());
 }

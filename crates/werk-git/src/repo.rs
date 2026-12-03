@@ -214,13 +214,16 @@ impl Repo {
                 continue;
             }
             let target = branch.get().target();
-            let (mut upstream, mut ahead, mut behind) = (None, 0, 0);
+            let (mut upstream, mut upstream_gone, mut ahead, mut behind) = (None, false, 0, 0);
             if ty == BranchType::Local {
                 if let Ok(up) = branch.upstream() {
                     upstream = up.name()?.map(String::from);
                     if let (Some(local), Some(remote)) = (target, up.get().target()) {
                         (ahead, behind) = self.inner.graph_ahead_behind(local, remote)?;
                     }
+                } else if let Some(refname) = branch.get().name() {
+                    // An upstream is configured but its ref is missing: deleted on the remote.
+                    upstream_gone = self.inner.branch_upstream_name(refname).is_ok();
                 }
             }
             out.push(BranchInfo {
@@ -229,6 +232,7 @@ impl Repo {
                 is_head: branch.is_head(),
                 target: target.map(|o| o.to_string()),
                 upstream,
+                upstream_gone,
                 ahead,
                 behind,
             });

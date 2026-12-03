@@ -124,6 +124,8 @@ export interface BranchInfo {
   isHead: boolean;
   target: string | null;
   upstream: string | null;
+  /** The configured upstream was deleted on the remote. */
+  upstreamGone: boolean;
   ahead: number;
   behind: number;
 }
@@ -571,6 +573,16 @@ export interface RemoteHost {
   url: string;
   host: string | null;
   icon: HostIcon;
+}
+
+/** Short web-style address of a remote, e.g. "github.com/owner/repo" (the raw URL if the host is unknown). */
+export function remoteAddress(r: Pick<RemoteHost, "url" | "host">): string {
+  const path = r.url
+    .replace(/^[a-z+]+:\/\/(?:[^@/]*@)?[^/:]+(?::\d+)?\//i, "")
+    .replace(/^[^@]+@[^:]+:/, "")
+    .replace(/\.git$/, "")
+    .replace(/\/$/, "");
+  return r.host ? `${r.host}/${path}` : r.url;
 }
 
 /** Page where the user can create a suitable access token, if known. */

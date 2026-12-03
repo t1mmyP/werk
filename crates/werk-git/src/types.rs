@@ -143,6 +143,8 @@ pub struct BranchInfo {
     pub is_head: bool,
     pub target: Option<String>,
     pub upstream: Option<String>,
+    /// A local branch whose configured upstream no longer exists (deleted on the remote).
+    pub upstream_gone: bool,
     pub ahead: usize,
     pub behind: usize,
 }
