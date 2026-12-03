@@ -703,7 +703,8 @@
     color: var(--added);
   }
   .channel.nightly {
-    color: var(--modified);
+    color: var(--nightly);
+    background: var(--nightly-bg);
   }
   .channel.dev {
     color: var(--deleted);

@@ -125,7 +125,7 @@
         <h3>Installed version</h3>
         <div class="row">
           <span class="version mono">{status.currentVersion}</span>
-          <span class="badge">{runningNightly ? "Nightly" : "Stable"}</span>
+          <span class="badge" class:nightly={runningNightly}>{runningNightly ? "Nightly" : "Stable"}</span>
           <span class="grow"></span>
           {#if status.enabled}
             <button disabled={checking || switching || status.downloading || installing} onclick={check}>
@@ -203,6 +203,11 @@
 </div>
 
 <style>
+  .badge.nightly {
+    color: var(--nightly);
+    background: var(--nightly-bg);
+    border-color: color-mix(in srgb, var(--nightly) 55%, transparent);
+  }
   .version {
     font-size: 15px;
     font-weight: 600;
