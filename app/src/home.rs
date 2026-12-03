@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use tauri::State;
-use werk_accounts::hosting::{self, Collaborator, InviteResult, Role};
+use werk_accounts::hosting::{self, Collaborator, InviteResult, Invitee, Role};
 use werk_accounts::{Account, Provider, Store};
 use werk_git::Repo;
 
@@ -311,14 +311,38 @@ pub async fn repo_access(state: State<'_, AppState>) -> CmdResult<AccessView> {
 
 /// Invites people to the project's hosted repository.
 #[tauri::command]
-pub async fn invite_people(state: State<'_, AppState>, people: Vec<String>, role: Role) -> CmdResult<Vec<InviteResult>> {
+pub async fn invite_people(state: State<'_, AppState>, invites: Vec<Invitee>) -> CmdResult<Vec<InviteResult>> {
     let root = current_repo(&state)?;
     let store = state.store.clone();
     blocking(move || {
         let t = target(&store, &root)?;
         let repo = t.repo.ok_or("This project has no hosted remote.")?;
         let account = t.account.ok_or("No git account is connected for this remote.")?;
-        hosting::invite(&account, &repo, &people, role).map_err(err)
+        let people: Vec<(String, Role)> = invites.into_iter().map(|i| (i.who, i.role)).collect();
+        hosting::invite_each(&account, &repo, &people).map_err(err)
+    })
+    .await
+}
+
+/// Takes away someone's access to the project's hosted repository (or
+/// withdraws their invitation). `id` is `Collaborator::id` from `repo_access`.
+#[tauri::command]
+pub async fn remove_person(
+    state: State<'_, AppState>,
+    login: String,
+    pending: bool,
+    id: Option<String>,
+) -> CmdResult<()> {
+    let root = current_repo(&state)?;
+    let store = state.store.clone();
+    blocking(move || {
+        let t = target(&store, &root)?;
+        let repo = t.repo.ok_or("This project has no hosted remote.")?;
+        let account = t.account.ok_or("No git account is connected for this remote.")?;
+        if !pending && account.username.eq_ignore_ascii_case(login.trim()) {
+            return Err("You cannot remove your own account here.".into());
+        }
+        hosting::remove_person(&account, &repo, &login, pending, id.as_deref()).map_err(err)
     })
     .await
 }

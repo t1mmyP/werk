@@ -73,6 +73,12 @@ Die Settings öffnen sich in einem eigenen Fenster (`ui/settings.html` → `ui/s
 
 - **General:** Projektordner, Default-Branch, Standard-Account, private Repos, GitHub OAuth Client ID
 - **Git accounts:** Accounts verwalten (`AccountsView`)
+- **Team:** Personen mit eigenem Namen, Profilbild (lokal als `data:`-URL gespeichert) und beliebig vielen
+  Accounts auf Git-Hosts (`team.json`). Ein Host-Account gehört immer genau einer Person – wird er einer anderen
+  zugeordnet, wandert er dorthin. Im „New project“-Flow zeigt „Invite people“ nur Personen mit Account auf dem
+  Host des gewählten Git-Accounts (GitLab zusätzlich per E-Mail), jeweils mit eigener Rolle. Unbekannte
+  Usernames werden auf dem Host nachgeschlagen; „Add to team“ öffnet `settings.html#team?provider=…&host=…&username=…`
+  mit vorausgefüllter Person oder der Option, den Account einer vorhandenen Person hinzuzufügen.
 - **Programs:** pro Programm (Unity, Unreal, TouchDesigner, Godot, ohne Engine) die installierten Versionen
   (automatisch gefunden über Unity Hub, Epic Launcher, Derivative-Ordner, oder manuell hinzugefügt) und das
   Git-Setup für neue Projekte (`.gitignore`, LFS-Patterns, lockable Dateien)

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
-use werk_accounts::hosting::{self, HostedRepo, InviteResult, NewRepo, Role};
+use werk_accounts::hosting::{self, HostedRepo, InviteResult, Invitee, NewRepo, Role};
 use werk_accounts::{Account, ProjectSettings, Store};
 use werk_git::{GitCli, Repo};
 use werk_settings::presets;
@@ -57,15 +57,11 @@ pub struct NewProjectRequest {
     account_id: Option<String>,
     #[serde(default)]
     remote: Option<RemoteRequest>,
+    /// People to invite, each with their own access level.
     #[serde(default)]
-    invites: Vec<String>,
-    #[serde(default = "default_role")]
-    role: Role,
+    invites: Vec<Invitee>,
 }
 
-fn default_role() -> Role {
-    Role::Write
-}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -264,11 +260,13 @@ fn run(app: &AppHandle, store: &Store, settings: &SettingsStore, req: NewProject
 
     // 4. Invitations.
     let mut invites = Vec::new();
-    let people: Vec<String> = req.invites.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+    let people: Vec<(String, Role)> =
+        req.invites.iter().map(|p| (p.who.trim().to_string(), p.role)).filter(|(p, _)| !p.is_empty()).collect();
     match (&hosted, &account) {
         (Some(repo), Some(account)) if !people.is_empty() => {
-            report.send("invite", "running", format!("Inviting {}", people.join(", ")));
-            match hosting::invite(account, &repo.full_name, &people, req.role) {
+            let names: Vec<&str> = people.iter().map(|(p, _)| p.as_str()).collect();
+            report.send("invite", "running", format!("Inviting {}", names.join(", ")));
+            match hosting::invite_each(account, &repo.full_name, &people) {
                 Ok(results) => {
                     let failed = results.iter().filter(|r| !r.ok).count();
                     for r in results.iter().filter(|r| !r.ok) {

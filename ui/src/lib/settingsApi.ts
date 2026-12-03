@@ -2,9 +2,10 @@
 // (commands in app/src/settings.rs and app/src/new_project.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { EngineKind } from "./api";
+import type { Account, EngineKind, Provider, Role } from "./api";
+export type { Role } from "./api";
 
-export type SettingsSection = "general" | "accounts" | "programs" | "templates" | "updates";
+export type SettingsSection = "general" | "accounts" | "team" | "programs" | "templates" | "updates";
 
 export interface Installation {
   id: string;
@@ -72,8 +73,6 @@ export interface Namespace {
   personal: boolean;
 }
 
-export type Role = "read" | "write" | "maintain" | "admin";
-
 export interface NewProjectRequest {
   name: string;
   parentDir: string;
@@ -84,7 +83,13 @@ export interface NewProjectRequest {
   presetId: string | null;
   accountId: string | null;
   remote: { namespace: string | null; repoName: string; description: string; private: boolean } | null;
-  invites: string[];
+  invites: Invitee[];
+}
+
+/** Someone invited to a new repository, with their access level. */
+export interface Invitee {
+  /** Username on the host (GitLab: or an email address). */
+  who: string;
   role: Role;
 }
 
@@ -142,7 +147,8 @@ export interface FoundRepo {
 }
 
 export const settingsApi = {
-  openSettings: (section?: SettingsSection) => invoke<void>("open_settings", { section }),
+  /** `section` may carry a query, e.g. `team?provider=github&username=alex` (see `teamPrefillSection`). */
+  openSettings: (section?: SettingsSection | `${SettingsSection}?${string}`) => invoke<void>("open_settings", { section }),
   programs: (scan = true) => invoke<Program[]>("list_programs", { scan }),
   saveProgram: (program: Program) => invoke<Program>("save_program", { program }),
   resetProgram: (kind: EngineKind) => invoke<Program>("reset_program", { kind }),
@@ -165,7 +171,162 @@ export const settingsApi = {
     invoke<string | null>("engine_preset_thumbnail", { kind, installationId, presetId }),
   createProject: (request: NewProjectRequest) => invoke<NewProjectResult>("create_project", { request }),
   scanGitRepos: (root: string) => invoke<FoundRepo[]>("scan_git_repos", { root }),
+  team: () => invoke<TeamMember[]>("list_team"),
+  saveTeamMember: (member: TeamMember) => invoke<TeamMember>("save_team_member", { member }),
+  deleteTeamMember: (id: string) => invoke<void>("delete_team_member", { id }),
+  lookupHostUser: (provider: Provider, host: string, username: string, accountId?: string | null) =>
+    invoke<LookupResult>("lookup_host_user", { provider, host, username, accountId: accountId ?? null }),
+  /** Who has access to the known projects; `paths` = the start screen's projects. */
+  scanTeamCandidates: (paths: string[]) => invoke<ScanResult>("scan_team_candidates", { paths }),
 };
+
+/** Someone with access to a known project (Settings › Team › Scan projects). */
+export interface Candidate {
+  provider: Provider;
+  host: string;
+  username: string;
+  name: string | null;
+  avatarUrl: string | null;
+  webUrl: string | null;
+  projects: string[];
+  /** Team member who already has this account. */
+  memberId: string | null;
+}
+
+export interface ScanResult {
+  candidates: Candidate[];
+  scanned: number;
+  problems: { project: string; message: string }[];
+}
+
+/** Projects on the start screen (main window's localStorage, shared by all windows). */
+export function knownProjectPaths(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem("werk.recentRepos") ?? "[]");
+    return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+// ---- team ------------------------------------------------------------------
+
+/** One account of a team member on a git host. */
+export interface TeamIdentity {
+  provider: Provider;
+  host: string;
+  username: string;
+  avatarUrl?: string | null;
+  displayName?: string | null;
+}
+
+/** A person werk. knows (Settings › Team). */
+export interface TeamMember {
+  id: string;
+  name: string;
+  emails: string[];
+  /** Own picture (`data:` or `https:` URL). */
+  avatar?: string | null;
+  identities: TeamIdentity[];
+  note?: string;
+}
+
+export interface HostUser {
+  username: string;
+  name: string | null;
+  avatarUrl: string | null;
+  webUrl: string | null;
+}
+
+export interface LookupResult {
+  user: HostUser | null;
+  /** False if no connected account on that host could ask. */
+  checked: boolean;
+}
+
+/** Same host (case-insensitive, port ignored) – mirrors `hosts_match` in Rust. */
+export function sameHost(a: string, b: string): boolean {
+  const norm = (h: string) => h.trim().replace(/\/+$/, "").toLowerCase();
+  const [x, y] = [norm(a), norm(b)];
+  return x === y || x.split(":")[0] === y.split(":")[0];
+}
+
+/** The member's account on the account's host, if any. */
+export function identityOn(m: TeamMember, a: Pick<Account, "provider" | "host">): TeamIdentity | null {
+  return m.identities.find((i) => i.provider === a.provider && sameHost(i.host, a.host)) ?? null;
+}
+
+/**
+ * How `m` can be invited with account `a`: their username on that host, or
+ * (GitLab only) an email address. `null` = not reachable through this account.
+ */
+export function inviteHandle(m: TeamMember, a: Pick<Account, "provider" | "host">): { who: string; viaEmail: boolean } | null {
+  const id = identityOn(m, a);
+  if (id) return { who: id.username, viaEmail: false };
+  if (a.provider === "gitlab" && m.emails[0]) return { who: m.emails[0], viaEmail: true };
+  return null;
+}
+
+/** Picture to show for a member: own picture, else the first one from a host. */
+export function memberAvatar(m: TeamMember): string | null {
+  return m.avatar || m.identities.find((i) => i.avatarUrl)?.avatarUrl || null;
+}
+
+/** Settings section that opens Team with a new person prefilled from a host account. */
+export function teamPrefillSection(p: { provider: Provider; host: string; username: string }): `team?${string}` {
+  return `team?${new URLSearchParams({ provider: p.provider, host: p.host, username: p.username })}`;
+}
+
+export interface TeamPrefill {
+  provider: Provider;
+  host: string;
+  username: string;
+}
+
+export function parseTeamPrefill(query: string): TeamPrefill | null {
+  const q = new URLSearchParams(query);
+  const username = q.get("username")?.trim();
+  const provider = q.get("provider") as Provider | null;
+  if (!username || !provider) return null;
+  return { provider, host: q.get("host") ?? "", username };
+}
+
+/** Access levels as the provider names them, lowest first. */
+export function rolesFor(provider: Provider): { id: Role; label: string; hint: string }[] {
+  switch (provider) {
+    case "gitlab":
+      return [
+        { id: "guest", label: "Guest", hint: "Sees issues and the wiki, no code of private projects" },
+        { id: "read", label: "Reporter", hint: "Clone and pull, manage issues" },
+        { id: "write", label: "Developer", hint: "Push to unprotected branches" },
+        { id: "maintain", label: "Maintainer", hint: "Push to protected branches, manage settings" },
+      ];
+    case "github":
+      return [
+        { id: "read", label: "Read", hint: "Clone and pull" },
+        { id: "triage", label: "Triage", hint: "Read, plus manage issues and pull requests" },
+        { id: "write", label: "Write", hint: "Push" },
+        { id: "maintain", label: "Maintain", hint: "Push and manage the repository" },
+        { id: "admin", label: "Admin", hint: "Full access, including deleting the repository" },
+      ];
+    default:
+      return [
+        { id: "read", label: "Read", hint: "Clone and pull" },
+        { id: "write", label: "Write", hint: "Push" },
+        { id: "admin", label: "Admin", hint: "Full access" },
+      ];
+  }
+}
+
+const ROLE_ORDER: Role[] = ["guest", "read", "triage", "write", "maintain", "admin"];
+
+/** `role` if the provider has it, else the closest lower one (or its lowest). */
+export function fitRole(role: Role, provider: Provider): Role {
+  const ids = rolesFor(provider).map((r) => r.id);
+  if (ids.includes(role)) return role;
+  const below = ids.filter((id) => ROLE_ORDER.indexOf(id) < ROLE_ORDER.indexOf(role));
+  return below[below.length - 1] ?? ids[0];
+}
 
 const FIRST_BOOT = "werk://show-first-boot";
 

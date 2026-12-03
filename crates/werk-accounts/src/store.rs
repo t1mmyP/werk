@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::{Account, AppSettings, ProjectSettings, Provider};
+use crate::model::{Account, AppSettings, ProjectSettings, Provider, TeamMember};
 use crate::verify::VerifiedIdentity;
 use crate::remote::{host_of_url, hosts_match, owner_of_url};
 use crate::secrets;
@@ -158,6 +158,80 @@ impl Store {
         self.save_account(account, Some(token))
     }
 
+    // ---- team -------------------------------------------------------------
+
+    /// Known people, sorted by name.
+    pub fn team(&self) -> Result<Vec<TeamMember>> {
+        let mut team: Vec<TeamMember> = self.read("team.json")?;
+        team.sort_by_key(|m| m.name.to_lowercase());
+        Ok(team)
+    }
+
+    /// Creates (empty `id`) or updates a team member. An identity belongs to
+    /// one person only: saving it here removes it from everyone else, which is
+    /// how "add this username to an existing person" moves it over.
+    pub fn save_team_member(&self, mut member: TeamMember) -> Result<TeamMember> {
+        member.name = member.name.trim().to_string();
+        member.note = member.note.trim().to_string();
+        member.emails = member.emails.iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect();
+        member.emails.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        if member.avatar.as_deref().is_some_and(|a| a.trim().is_empty()) {
+            member.avatar = None;
+        }
+        let mut identities: Vec<_> = Vec::new();
+        for mut i in std::mem::take(&mut member.identities) {
+            i.username = i.username.trim().trim_start_matches('@').to_string();
+            i.host = i.host.trim().trim_end_matches('/').to_ascii_lowercase();
+            for prefix in ["https://", "http://"] {
+                if let Some(h) = i.host.strip_prefix(prefix) {
+                    i.host = h.to_string();
+                }
+            }
+            if i.host.is_empty() {
+                i.host = i.provider.default_host().to_string();
+            }
+            if i.username.is_empty() || i.host.is_empty() {
+                continue;
+            }
+            if !identities.iter().any(|x: &crate::model::TeamIdentity| x.same_as(&i)) {
+                identities.push(i);
+            }
+        }
+        member.identities = identities;
+        if member.name.is_empty() {
+            member.name = member
+                .identities
+                .iter()
+                .find_map(|i| i.display_name.clone().filter(|n| !n.trim().is_empty()))
+                .or_else(|| member.identities.first().map(|i| i.username.clone()))
+                .or_else(|| member.emails.first().cloned())
+                .ok_or_else(|| Error::Invalid("a team member needs a name".into()))?;
+        }
+
+        let mut team: Vec<TeamMember> = self.read("team.json")?;
+        if member.id.is_empty() {
+            member.id = uuid::Uuid::new_v4().to_string();
+            team.push(member.clone());
+        } else {
+            let slot = team
+                .iter_mut()
+                .find(|m| m.id == member.id)
+                .ok_or_else(|| Error::Invalid(format!("unknown team member {}", member.id)))?;
+            *slot = member.clone();
+        }
+        for other in team.iter_mut().filter(|m| m.id != member.id) {
+            other.identities.retain(|i| !member.identities.iter().any(|x| x.same_as(i)));
+        }
+        self.write("team.json", &team)?;
+        Ok(member)
+    }
+
+    pub fn delete_team_member(&self, id: &str) -> Result<()> {
+        let mut team: Vec<TeamMember> = self.read("team.json")?;
+        team.retain(|m| m.id != id);
+        self.write("team.json", &team)
+    }
+
     // ---- app settings -------------------------------------------------------
 
     pub fn app_settings(&self) -> Result<AppSettings> {
@@ -182,6 +256,12 @@ impl Store {
     pub fn project(&self, repo: &Path) -> Result<ProjectSettings> {
         let projects: BTreeMap<String, ProjectSettings> = self.read("projects.json")?;
         Ok(projects.get(&Self::key(repo)).cloned().unwrap_or_default())
+    }
+
+    /// Repository paths werk. has settings for (opened or created with werk.).
+    pub fn project_paths(&self) -> Result<Vec<String>> {
+        let projects: BTreeMap<String, ProjectSettings> = self.read("projects.json")?;
+        Ok(projects.into_keys().collect())
     }
 
     pub fn save_project(&self, repo: &Path, settings: &ProjectSettings) -> Result<()> {

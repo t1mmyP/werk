@@ -116,3 +116,48 @@ impl AppSettings {
             .or_else(|| option_env!("WERK_GITHUB_CLIENT_ID").map(String::from))
     }
 }
+
+/// A person werk. knows: shown with picture and name when inviting people,
+/// reachable through one or more accounts on git hosts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamMember {
+    pub id: String,
+    /// Name shown in werk., e.g. "Alex Kim".
+    pub name: String,
+    /// Commit/contact addresses. GitLab can invite people by email address.
+    #[serde(default)]
+    pub emails: Vec<String>,
+    /// Own picture as a `data:` URL, or an `https://` address. `None` = the
+    /// picture of the first identity that has one, else initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub identities: Vec<TeamIdentity>,
+    /// Free text, e.g. "Lighting, freelance".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// One account of a team member on a git host.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamIdentity {
+    pub provider: Provider,
+    /// Host name, e.g. `github.com` or `gitlab.firma.de`.
+    pub host: String,
+    pub username: String,
+    /// Picture on the host, filled in by a lookup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+    /// Name on the host, filled in by a lookup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
+
+impl TeamIdentity {
+    /// Same account on the same host (case-insensitive, port ignored).
+    pub fn same_as(&self, other: &TeamIdentity) -> bool {
+        self.username.trim().eq_ignore_ascii_case(other.username.trim()) && crate::hosts_match(&self.host, &other.host)
+    }
+}

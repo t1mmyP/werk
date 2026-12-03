@@ -734,7 +734,11 @@ export const api = {
   readmeImage: (path: string) => invoke<string | null>("readme_image", { path }),
   repoStats: () => invoke<RepoStats>("repo_stats"),
   repoAccess: () => invoke<AccessView>("repo_access"),
-  invitePeople: (people: string[], role: Role) => invoke<InviteResult[]>("invite_people", { people, role }),
+  /** Invites people to the open project's hosted repository, each with their own role. */
+  /** Takes away someone's access to the open project's repository, or withdraws their invitation. */
+  removePerson: (p: { login: string; pending: boolean; id: string | null }) =>
+    invoke<void>("remove_person", { login: p.login, pending: p.pending, id: p.id }),
+  invitePeople: (invites: { who: string; role: Role }[]) => invoke<InviteResult[]>("invite_people", { invites }),
   trackerContext: () => invoke<TrackerContext>("tracker_context"),
   trackerList: (kind: TrackerKind, filter: StateFilter, search?: string) =>
     invoke<TrackerItem[]>("tracker_list", { kind, filter, search: search || null }),
@@ -807,7 +811,7 @@ export interface RepoStats {
   sizeBytes: number;
 }
 
-export type Role = "read" | "write" | "maintain" | "admin";
+export type Role = "guest" | "read" | "triage" | "write" | "maintain" | "admin";
 
 export interface Collaborator {
   login: string;
@@ -816,6 +820,10 @@ export interface Collaborator {
   webUrl: string | null;
   role: string | null;
   pending: boolean;
+  /** Pass back to `removePerson`. */
+  id: string | null;
+  /** False for owners and access inherited from a group/organisation. */
+  removable: boolean;
 }
 
 export interface AccessView {
