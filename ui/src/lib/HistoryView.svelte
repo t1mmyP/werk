@@ -16,6 +16,7 @@
     type GraphRow,
     type HostIcon,
     type RemoteHost,
+    remoteAddress,
     type RepoInfo,
     type ResetMode,
     type StatusEntry,
@@ -122,16 +123,6 @@
     if (best) return best;
     const name = info.remotes.find((r) => refName.startsWith(`${r}/`));
     return name ? { name, url: "", host: null, icon: "git" } : null;
-  }
-
-  /** Short web-style address of a remote, e.g. "github.com/owner/repo". */
-  function remoteAddress(r: RemoteHost): string {
-    const path = r.url
-      .replace(/^[a-z+]+:\/\/(?:[^@/]*@)?[^/:]+(?::\d+)?\//i, "")
-      .replace(/^[^@]+@[^:]+:/, "")
-      .replace(/\.git$/, "")
-      .replace(/\/$/, "");
-    return r.host ? `${r.host}/${path}` : r.url;
   }
 
   const upstreamRemote = $derived(current?.upstream ? remoteOf(current.upstream) : null);

@@ -1,13 +1,16 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import { ask } from "@tauri-apps/plugin-dialog";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import {
     api,
     editorIcons,
     errorText,
     relativeTime,
+    remoteAddress,
     type BranchInfo,
     type EditorInfo,
+    type RemoteHost,
     type RemoteInfo,
     type RepoInfo,
     type StashInfo,
@@ -18,6 +21,7 @@
   import EnginePanel from "./EnginePanel.svelte";
   import Icon from "./Icon.svelte";
   import ProjectIcon from "./ProjectIcon.svelte";
+  import ProviderIcon from "./ProviderIcon.svelte";
 
   let {
     info,
@@ -27,6 +31,7 @@
     tags = [],
     stashes = [],
     remotes = [],
+    remoteHosts = [],
     onChanged,
     onError,
     onManagePrograms,
@@ -42,6 +47,8 @@
     tags?: TagInfo[];
     stashes?: StashInfo[];
     remotes?: RemoteInfo[];
+    /** The remotes with host and host icon, to show where each one points. */
+    remoteHosts?: RemoteHost[];
     onChanged: () => Promise<void>;
     onError: (msg: string, retry?: () => Promise<unknown>) => void;
     onManagePrograms: () => void;
@@ -196,6 +203,10 @@
     saveCollapsed();
   }
 
+  // Folders that start closed store "open:<key>" in the same set once opened.
+  const isOpen = (key: string) => collapsed.has(`open:${key}`);
+  const toggleClosed = (key: string) => toggle(`open:${key}`);
+
   // ---- Branch names as folders: "feature/login" sits in folder "feature" -----
 
   type TreeNode<T> = { name: string; key: string; dirs: TreeNode<T>[]; items: { label: string; item: T }[] };
@@ -228,17 +239,38 @@
 
   const localTree = $derived(tree("b", local.map((b) => ({ path: b.name, item: b }))));
 
-  /** Remote branches grouped by remote; remotes without fetched branches are listed too. */
+  /** Remote branches a local branch tracks: already listed under Branches. */
+  const tracked = $derived(new Set(local.map((b) => b.upstream).filter((u): u is string => !!u)));
+
+  /** Key of the (initially closed) folder holding a remote's tracked branches. */
+  const trackedKey = (remote: string) => `r:${remote}/~local`;
+
+  /**
+   * Remote branches grouped by remote; remotes without fetched branches are listed too.
+   * Branches that also exist locally go into a separate folder, so they are not listed twice.
+   */
   const remoteGroups = $derived.by(() => {
     const names = [...new Set([...remotes.map((r) => r.name), ...info.remotes])].sort(byName);
-    return names.map((name) => ({
-      remote: remotes.find((r) => r.name === name) ?? { name, url: "", pushUrl: null },
-      tree: tree(
-        `r:${name}`,
-        remote.filter((b) => splitRemote(b.name).remote === name).map((b) => ({ path: splitRemote(b.name).branch, item: b })),
-      ),
-    }));
+    return names.map((name) => {
+      const entries = remote
+        .filter((b) => splitRemote(b.name).remote === name)
+        .map((b) => ({ path: splitRemote(b.name).branch, item: b }));
+      const host = remoteHosts.find((r) => r.name === name);
+      return {
+        remote: remotes.find((r) => r.name === name) ?? { name, url: "", pushUrl: null },
+        host,
+        address: host?.url ? remoteAddress(host) : (remotes.find((r) => r.name === name)?.url ?? ""),
+        tree: tree(`r:${name}`, entries.filter((e) => !tracked.has(e.item.name))),
+        trackedTree: tree(trackedKey(name), entries.filter((e) => tracked.has(e.item.name))),
+      };
+    });
   });
+
+  /** Web page of a remote on a known git host (GitHub, GitLab, ...). */
+  function webUrl(name: string): string | null {
+    const h = remoteHosts.find((r) => r.name === name);
+    return h?.host && h.icon !== "git" ? `https://${remoteAddress(h)}` : null;
+  }
 
   /** A click selects the branch; clicking the selected one again clears it. */
   const pick = (b: BranchInfo) => onSelectBranch(selectedBranch === b.name ? null : b.name);
@@ -259,11 +291,14 @@
       } else {
         const { remote: r, branch } = splitRemote(b.name);
         keys.push("remotes", `r:${r}`);
+        const base = tracked.has(b.name) ? trackedKey(r) : `r:${r}`;
         const parts = branch.split("/");
-        for (let i = 1; i < parts.length; i++) keys.push(`r:${r}/${parts.slice(0, i).join("/")}`);
+        for (let i = 1; i < parts.length; i++) keys.push(`${base}/${parts.slice(0, i).join("/")}`);
       }
-      if (keys.some((k) => collapsed.has(k))) {
+      const openTracked = b.kind === "remote" && tracked.has(b.name) ? `open:${trackedKey(splitRemote(b.name).remote)}` : null;
+      if (keys.some((k) => collapsed.has(k)) || (openTracked && !collapsed.has(openTracked))) {
         keys.forEach((k) => collapsed.delete(k));
+        if (openTracked) collapsed.add(openTracked);
         saveCollapsed();
       }
       requestAnimationFrame(() =>
@@ -320,9 +355,11 @@
   }
 
   function remoteMenu(e: MouseEvent, r: RemoteInfo) {
+    const web = webUrl(r.name);
     menu = menuAt(e, [
       { heading: r.name },
       { label: "Fetch", icon: "fetch", run: () => run(() => api.fetchRemote(r.name)) },
+      { label: "Open on the website", icon: "external", disabled: !web, run: () => web && openUrl(web).catch((e) => onError(errorText(e))) },
       { label: "Edit…", icon: "edit", run: () => (editingRemote = { original: r.name, name: r.name, url: r.url, busy: false }) },
       { label: "Copy URL", icon: "copy", disabled: !r.url, run: () => copy(r.url) },
       { separator: true },
@@ -527,10 +564,11 @@
       onclick={() => pick(b)}
       ondblclick={() => !b.isHead && run(() => api.checkout(b.name, false))}
       oncontextmenu={(e) => localMenu(e, b)}
-      title={`${b.name}${b.upstream ? ` – tracks ${b.upstream}` : " – no upstream"}\nDouble-click to check out, right-click for more`}
+      title={`${b.name}${b.upstream ? ` – tracks ${b.upstream}` : b.upstreamGone ? " – its remote branch was deleted" : " – no upstream"}\nDouble-click to check out, right-click for more`}
     >
       <span class="dot">{b.isHead ? "●" : ""}</span>
       <span class="bname">{label}</span>
+      {#if b.upstreamGone}<span class="badge gone">gone</span>{/if}
       {#if b.ahead}<span class="badge">↑{b.ahead}</span>{/if}
       {#if b.behind}<span class="badge">↓{b.behind}</span>{/if}
     </li>
@@ -587,13 +625,30 @@
       {@const key = `r:${g.remote.name}`}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <li class="folder remote-root" onclick={() => toggle(key)} oncontextmenu={(e) => remoteMenu(e, g.remote)}
-        title="{g.remote.name}: {g.remote.url}&#10;Right-click to fetch, edit or remove">
+        title="{g.remote.name}: {g.remote.url || 'no URL'}&#10;Right-click to fetch, open, edit or remove">
         <span class="chev" class:open={!collapsed.has(key)}><Icon name="chevron" size={11} /></span>
-        <Icon name="cloud" size={13} />
-        <span class="bname">{g.remote.name}</span>
+        {#if g.host}<ProviderIcon name={g.host.icon} size={13} />{:else}<Icon name="cloud" size={13} />{/if}
+        <span class="remote-id">
+          <span class="bname">{g.remote.name}</span>
+          {#if g.address}<span class="remote-addr">{g.address}</span>{/if}
+        </span>
         {@render remoteExtra(g.remote, count(g.tree))}
       </li>
-      {#if !collapsed.has(key)}{@render remoteNode(g.tree, 1)}{/if}
+      {#if !collapsed.has(key)}
+        {@render remoteNode(g.tree, 1)}
+        {#if g.trackedTree.items.length || g.trackedTree.dirs.length}
+          {@const tk = trackedKey(g.remote.name)}
+          {@const n = count(g.trackedTree)}
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <li class="folder tracked" style:padding-left="20px" onclick={() => toggleClosed(tk)}
+            title="{n} branch{n === 1 ? '' : 'es'} on {g.remote.name} that you also have locally (under Branches)">
+            <span class="chev" class:open={isOpen(tk)}><Icon name="chevron" size={11} /></span>
+            <span class="bname">Also local</span>
+            <span class="dim small">{n}</span>
+          </li>
+          {#if isOpen(tk)}{@render remoteNode(g.trackedTree, 2)}{/if}
+        {/if}
+      {/if}
     {:else}
       <li class="dim empty-row">No remote. Add one with +</li>
     {/each}
@@ -837,6 +892,26 @@
   }
   li.remote-root {
     color: var(--text);
+  }
+  .remote-id {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+    line-height: 1.25;
+  }
+  .remote-addr {
+    font-size: 10.5px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  li.tracked .bname {
+    font-style: italic;
+  }
+  .badge.gone {
+    color: var(--modified);
   }
   .empty-row {
     padding-left: 22px;
