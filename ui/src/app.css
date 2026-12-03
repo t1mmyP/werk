@@ -19,6 +19,9 @@
   --unpushed: #4d94ff;
   --added-bg: rgba(79, 191, 106, 0.13);
   --deleted-bg: rgba(229, 96, 90, 0.13);
+  /* Nightly builds are marked purple throughout the app. */
+  --nightly: #b386f0;
+  --nightly-bg: rgba(179, 134, 240, 0.18);
   --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
   font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
