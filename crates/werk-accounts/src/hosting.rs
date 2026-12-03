@@ -54,13 +54,33 @@ pub struct HostedRepo {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
-    /// Can clone and pull.
+    /// GitLab "Guest": sees issues, cannot read code of private projects.
+    /// Elsewhere the same as `Read`.
+    Guest,
+    /// Can clone and pull (GitLab: "Reporter").
     Read,
+    /// GitHub "Triage": read plus managing issues and pull requests.
+    /// Elsewhere the same as `Read`.
+    Triage,
     /// Can push.
     Write,
     /// Can push and manage the repository without destructive admin rights.
     Maintain,
     Admin,
+}
+
+/// Someone to invite, with their own access level.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Invitee {
+    /// Username on the host (GitLab: or an email address).
+    pub who: String,
+    #[serde(default = "default_role")]
+    pub role: Role,
+}
+
+fn default_role() -> Role {
+    Role::Write
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,6 +144,18 @@ impl Api {
         let url = self.url(path);
         let resp = self.agent.get(&url).header(self.auth.0, &self.auth.1).header("Accept", "application/json").call();
         Self::finish(&url, resp)
+    }
+
+    /// Like [`get`](Self::get), but `Ok(None)` when the resource does not exist.
+    pub(crate) fn get_opt(&self, path: &str) -> Result<Option<Value>> {
+        let url = self.url(path);
+        let resp = self.agent.get(&url).header(self.auth.0, &self.auth.1).header("Accept", "application/json").call();
+        if let Ok(r) = &resp {
+            if r.status().as_u16() == 404 {
+                return Ok(None);
+            }
+        }
+        Self::finish(&url, resp).map(Some)
     }
 
     pub(crate) fn delete(&self, path: &str) -> Result<Value> {
@@ -469,6 +501,12 @@ pub fn create_repo(account: &Account, req: &NewRepo) -> Result<HostedRepo> {
 /// usernames; GitLab takes usernames or email addresses. Each entry is
 /// reported separately so one typo does not block the others.
 pub fn invite(account: &Account, repo: &str, people: &[String], role: Role) -> Result<Vec<InviteResult>> {
+    let people: Vec<(String, Role)> = people.iter().map(|p| (p.clone(), role)).collect();
+    invite_each(account, repo, &people)
+}
+
+/// Like [`invite`], with an access level per person.
+pub fn invite_each(account: &Account, repo: &str, people: &[(String, Role)]) -> Result<Vec<InviteResult>> {
     if !can_invite(account.provider) {
         return Err(Error::Verify(format!(
             "{} has no API for invitations – invite people on the website",
@@ -477,7 +515,7 @@ pub fn invite(account: &Account, repo: &str, people: &[String], role: Role) -> R
     }
     let api = Api::for_account(account)?;
     let mut results = Vec::new();
-    for who in people.iter().map(|p| p.trim().trim_start_matches('@')).filter(|p| !p.is_empty()) {
+    for (who, role) in people.iter().map(|(p, r)| (p.trim().trim_start_matches('@'), *r)).filter(|(p, _)| !p.is_empty()) {
         let r = invite_one(&api, account.provider, repo, who, role);
         results.push(match r {
             Ok(message) => InviteResult { who: who.into(), ok: true, message },
@@ -491,7 +529,8 @@ fn invite_one(api: &Api, provider: Provider, repo: &str, who: &str, role: Role) 
     match provider {
         Provider::GitHub => {
             let permission = match role {
-                Role::Read => "pull",
+                Role::Guest | Role::Read => "pull",
+                Role::Triage => "triage",
                 Role::Write => "push",
                 Role::Maintain => "maintain",
                 Role::Admin => "admin",
@@ -501,7 +540,7 @@ fn invite_one(api: &Api, provider: Provider, repo: &str, who: &str, role: Role) 
         }
         Provider::Gitea => {
             let permission = match role {
-                Role::Read => "read",
+                Role::Guest | Role::Read | Role::Triage => "read",
                 Role::Write => "write",
                 Role::Maintain | Role::Admin => "admin",
             };
@@ -510,7 +549,8 @@ fn invite_one(api: &Api, provider: Provider, repo: &str, who: &str, role: Role) 
         }
         Provider::GitLab => {
             let level = match role {
-                Role::Read => 20,
+                Role::Guest => 10,
+                Role::Read | Role::Triage => 20,
                 Role::Write => 30,
                 Role::Maintain | Role::Admin => 40,
             };
@@ -538,6 +578,55 @@ fn invite_one(api: &Api, provider: Provider, repo: &str, who: &str, role: Role) 
     }
 }
 
+/// A user account on a git host, as found by [`lookup_user`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostUser {
+    pub username: String,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub web_url: Option<String>,
+}
+
+/// Looks up a user by exact username on the account's host. `Ok(None)` if
+/// there is no such user; an error if the host cannot tell (no API, offline).
+pub fn lookup_user(account: &Account, username: &str) -> Result<Option<HostUser>> {
+    let who = username.trim().trim_start_matches('@');
+    if who.is_empty() || who.contains('@') || who.contains('/') {
+        return Ok(None);
+    }
+    let api = Api::for_account(account)?;
+    let user = match account.provider {
+        Provider::GitHub => api.get_opt(&format!("/users/{}", enc(who)))?.map(|u| HostUser {
+            username: s(&u, "login"),
+            name: opt(&u, "name"),
+            avatar_url: opt(&u, "avatar_url"),
+            web_url: opt(&u, "html_url"),
+        }),
+        Provider::Gitea => api.get_opt(&format!("/users/{}", enc(who)))?.map(|u| HostUser {
+            username: s(&u, "login"),
+            name: opt(&u, "full_name"),
+            avatar_url: opt(&u, "avatar_url"),
+            web_url: opt(&u, "html_url"),
+        }),
+        Provider::GitLab => api
+            .get(&format!("/users?username={}", enc(who)))?
+            .as_array()
+            .and_then(|a| a.first().cloned())
+            .map(|u| HostUser {
+                username: s(&u, "username"),
+                name: opt(&u, "name"),
+                avatar_url: opt(&u, "avatar_url"),
+                web_url: opt(&u, "web_url"),
+            }),
+        Provider::Bitbucket => {
+            return Err(Error::Verify("Bitbucket cannot look up users by name".into()));
+        }
+        Provider::Generic => unreachable!("rejected in Api::for_account"),
+    };
+    Ok(user.filter(|u| !u.username.is_empty()))
+}
+
 /// Someone with access to a repository (or invited to it).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -551,6 +640,12 @@ pub struct Collaborator {
     pub role: Option<String>,
     /// Invited, but has not accepted yet.
     pub pending: bool,
+    /// Pass back to [`remove_person`]: GitHub/Gitea pending invitation id,
+    /// GitLab user id (members) or email address (pending invitations).
+    pub id: Option<String>,
+    /// False for owners and access inherited from a group/organisation, which
+    /// cannot be taken away on the repository itself.
+    pub removable: bool,
 }
 
 pub(crate) fn opt(v: &Value, key: &str) -> Option<String> {
@@ -579,14 +674,26 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
     match account.provider {
         Provider::GitHub => {
             let v = api.get(&format!("/repos/{repo}/collaborators?per_page=100&affiliation=all"))?;
+            // Only direct collaborators can be removed here; organisation members
+            // and teams get their access elsewhere.
+            let direct: Vec<String> = api
+                .get(&format!("/repos/{repo}/collaborators?per_page=100&affiliation=direct"))
+                .ok()
+                .and_then(|d| d.as_array().map(|a| a.iter().map(|u| s(u, "login").to_lowercase()).collect()))
+                .unwrap_or_default();
+            let owner = repo.split('/').next().unwrap_or_default().to_lowercase();
             for u in v.as_array().into_iter().flatten() {
+                let login = s(u, "login");
+                let removable = direct.contains(&login.to_lowercase()) && login.to_lowercase() != owner;
                 out.push(Collaborator {
-                    login: s(u, "login"),
+                    login,
                     name: None,
                     avatar_url: opt(u, "avatar_url"),
                     web_url: opt(u, "html_url"),
                     role: opt(u, "role_name"),
                     pending: false,
+                    id: None,
+                    removable,
                 });
             }
             if let Ok(Value::Array(invites)) = api.get(&format!("/repos/{repo}/invitations?per_page=100")) {
@@ -599,6 +706,8 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
                         web_url: opt(&u, "html_url"),
                         role: opt(&i, "permissions"),
                         pending: true,
+                        id: i.get("id").map(|x| x.to_string().trim_matches('"').to_string()),
+                        removable: true,
                     });
                 }
             }
@@ -614,6 +723,8 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
                     web_url: opt(owner, "html_url"),
                     role: Some("owner".into()),
                     pending: false,
+                    id: None,
+                    removable: false,
                 });
             }
             let v = api.get(&format!("/repos/{repo}/collaborators?limit=50"))?;
@@ -625,14 +736,23 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
                     web_url: opt(u, "html_url"),
                     role: Some("collaborator".into()),
                     pending: false,
+                    id: None,
+                    removable: true,
                 });
             }
         }
         Provider::GitLab => {
             let project = enc(repo);
             let v = api.get(&format!("/projects/{project}/members/all?per_page=100"))?;
+            // Members of the project itself; the rest is inherited from groups.
+            let direct: Vec<u64> = api
+                .get(&format!("/projects/{project}/members?per_page=100"))
+                .ok()
+                .and_then(|d| d.as_array().map(|a| a.iter().filter_map(|u| u.get("id").and_then(|i| i.as_u64())).collect()))
+                .unwrap_or_default();
             for u in v.as_array().into_iter().flatten() {
                 let level = u.get("access_level").and_then(|l| l.as_u64()).unwrap_or(0);
+                let uid = u.get("id").and_then(|i| i.as_u64());
                 out.push(Collaborator {
                     login: s(u, "username"),
                     name: opt(u, "name"),
@@ -640,6 +760,8 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
                     web_url: opt(u, "web_url"),
                     role: Some(gitlab_level(level)),
                     pending: false,
+                    id: uid.map(|i| i.to_string()),
+                    removable: uid.is_some_and(|i| direct.contains(&i)) && level < 50,
                 });
             }
             if let Ok(Value::Array(invites)) = api.get(&format!("/projects/{project}/invitations?per_page=100")) {
@@ -652,6 +774,8 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
                         web_url: None,
                         role: Some(gitlab_level(level)),
                         pending: true,
+                        id: opt(&i, "invite_email"),
+                        removable: true,
                     });
                 }
             }
@@ -668,6 +792,8 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
                     web_url: links.get("html").and_then(|a| opt(a, "href")),
                     role: opt(item, "permission"),
                     pending: false,
+                    id: None,
+                    removable: false,
                 });
             }
         }
@@ -677,6 +803,46 @@ pub fn collaborators(account: &Account, repo: &str) -> Result<Vec<Collaborator>>
     let mut seen = std::collections::HashSet::new();
     out.retain(|c| !c.login.is_empty() && seen.insert((c.login.to_lowercase(), c.pending)));
     Ok(out)
+}
+
+/// Takes away someone's access to `repo`, or withdraws a pending invitation.
+/// `id` is [`Collaborator::id`].
+pub fn remove_person(account: &Account, repo: &str, login: &str, pending: bool, id: Option<&str>) -> Result<()> {
+    let api = Api::for_account(account)?;
+    let who = enc(login.trim());
+    match account.provider {
+        Provider::GitHub if pending => {
+            let id = id.ok_or_else(|| Error::Invalid("the invitation id is missing – reload the list".into()))?;
+            api.delete(&format!("/repos/{repo}/invitations/{id}"))?;
+        }
+        Provider::GitHub | Provider::Gitea => {
+            api.delete(&format!("/repos/{repo}/collaborators/{who}"))?;
+        }
+        Provider::GitLab => {
+            let project = enc(repo);
+            if pending {
+                api.delete(&format!("/projects/{project}/invitations/{}", enc(id.unwrap_or(login))))?;
+            } else {
+                let uid = match id {
+                    Some(i) => i.to_string(),
+                    None => api
+                        .get(&format!("/users?username={who}"))?
+                        .as_array()
+                        .and_then(|a| a.first())
+                        .and_then(|u| u.get("id"))
+                        .and_then(|i| i.as_u64())
+                        .ok_or_else(|| Error::Verify(format!("no GitLab user named {login}")))?
+                        .to_string(),
+                };
+                api.delete(&format!("/projects/{project}/members/{uid}"))?;
+            }
+        }
+        Provider::Bitbucket => {
+            return Err(Error::Verify("remove people from Bitbucket repositories on the website".into()));
+        }
+        Provider::Generic => unreachable!("rejected in Api::for_account"),
+    }
+    Ok(())
 }
 
 /// Repository path as GitLab/Bitbucket want it: lowercase, `-` for spaces.

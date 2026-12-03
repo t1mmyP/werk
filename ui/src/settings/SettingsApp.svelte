@@ -7,9 +7,10 @@
   import ProviderIcon from "../lib/ProviderIcon.svelte";
   import WindowControls from "../lib/WindowControls.svelte";
   import { dragRegion, isMac } from "../lib/window";
-  import { announceSettingsChanged, type SettingsSection } from "../lib/settingsApi";
+  import { announceSettingsChanged, parseTeamPrefill, type SettingsSection, type TeamPrefill } from "../lib/settingsApi";
   import GeneralPane from "./GeneralPane.svelte";
   import ProgramsPane from "./ProgramsPane.svelte";
+  import TeamPane from "./TeamPane.svelte";
   import TemplatesPane from "./TemplatesPane.svelte";
   import UpdatesPane from "./UpdatesPane.svelte";
 
@@ -17,23 +18,31 @@
   const SECTIONS: { id: SettingsSection; label: string; icon: IconName | "git"; desc: string }[] = [
     { id: "general", label: "General", icon: "settings", desc: "Locations and defaults" },
     { id: "accounts", label: "Git accounts", icon: "git", desc: "GitHub, GitLab, …" },
+    { id: "team", label: "Team", icon: "users", desc: "People you work with" },
     { id: "programs", label: "Programs", icon: "appWindow", desc: "Engines and git setup" },
     { id: "templates", label: "Templates", icon: "template", desc: "Starting points for projects" },
     { id: "updates", label: "Updates", icon: "fetch", desc: "New versions of werk." },
   ];
 
-  function fromHash(): SettingsSection {
-    const h = location.hash.slice(1) as SettingsSection;
-    return SECTIONS.some((s) => s.id === h) ? h : "general";
+  /** "team?provider=github&username=alex" -> section + Team prefill. */
+  function parse(raw: string): { section: SettingsSection | null; prefill: TeamPrefill | null } {
+    const [id, query = ""] = raw.split("?", 2) as [SettingsSection, string?];
+    if (!SECTIONS.some((s) => s.id === id)) return { section: null, prefill: null };
+    return { section: id, prefill: id === "team" ? parseTeamPrefill(query) : null };
   }
 
-  let section = $state<SettingsSection>(fromHash());
+  const initial = parse(location.hash.slice(1));
+  let section = $state<SettingsSection>(initial.section ?? "general");
+  let teamPrefill = $state<TeamPrefill | null>(initial.prefill);
 
   onMount(() => {
     // The main window asks an open settings window to switch sections.
     const un = listen<string>("werk://settings-section", (e) => {
-      const s = e.payload as SettingsSection;
-      if (SECTIONS.some((x) => x.id === s)) section = s;
+      const p = parse(e.payload);
+      if (!p.section) return;
+      section = p.section;
+      // A fresh object, so asking twice for the same person starts over.
+      if (p.prefill) teamPrefill = { ...p.prefill };
     });
     return () => {
       un.then((f) => f());
@@ -55,7 +64,7 @@
   <nav>
     <div class="title">Settings</div>
     {#each SECTIONS as s (s.id)}
-      <button class="nav-item" class:active={section === s.id} onclick={() => (section = s.id)}>
+      <button class="nav-item" class:active={section === s.id} onclick={() => { section = s.id; teamPrefill = null; }}>
         <span class="icon">
           {#if s.icon === "git"}<ProviderIcon name="git" size={16} mono />{:else}<Icon name={s.icon} size={16} />{/if}
         </span>
@@ -71,6 +80,8 @@
       <GeneralPane />
     {:else if section === "accounts"}
       <AccountsView onChanged={() => announceSettingsChanged("accounts")} />
+    {:else if section === "team"}
+      <TeamPane prefill={teamPrefill} />
     {:else if section === "programs"}
       <ProgramsPane />
     {:else if section === "templates"}

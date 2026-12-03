@@ -4,11 +4,11 @@
   import { onMount, untrack } from "svelte";
   import { api, entryOf, errorText, type Account, type EngineKind } from "./api";
   import EngineIcon from "./EngineIcon.svelte";
+  import InvitePicker from "./InvitePicker.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
   import {
     CAN_CREATE,
     CAN_INVITE,
-    lines,
     onProgress,
     onSettingsChanged,
     PROGRAM_INFO,
@@ -16,12 +16,16 @@
     settingsApi,
     type Defaults,
     type EnginePreset,
+    inviteHandle,
+    type Invitee,
     type Namespace,
     type NewProjectResult,
     type Program,
     type Progress,
     type Role,
+    rolesFor,
     type StepId,
+    type TeamMember,
     type Template,
   } from "./settingsApi";
 
@@ -44,6 +48,7 @@
   let programs = $state<Program[]>([]);
   let accounts = $state<Account[]>([]);
   let defaults = $state<Defaults | null>(null);
+  let team = $state<TeamMember[]>([]);
   let loadError = $state<string | null>(null);
 
   // Step 1: program -> version -> engine preset or own template.
@@ -74,7 +79,7 @@
   let repoTouched = $state(false);
   let description = $state("");
   let isPrivate = $state(true);
-  let inviteText = $state("");
+  let invitees = $state<Invitee[]>([]);
   let role = $state<Role>("write");
   // Run
   let steps = $state<Partial<Record<StepId, Progress>>>({});
@@ -124,7 +129,7 @@
   const canHost = $derived(!!account && CAN_CREATE.has(account.provider) && account.hasToken);
   const willHost = $derived(canHost && hosted);
   const canInvite = $derived(willHost && !!account && CAN_INVITE.has(account.provider));
-  const people = $derived(lines(inviteText.replace(/[,;]/g, "\n")));
+  const people = $derived(invitees.filter((i) => i.who.trim()));
   const path = $derived(parentDir && folderName ? `${parentDir.replace(/[\\/]+$/, "")}${sep()}${folderName}` : "");
   const needsUnity = $derived(
     kind === "unity" && !installation && (!!preset || (!!template && template.createEngineProject && !template.sourceDir)),
@@ -168,11 +173,12 @@
 
   /** Refreshes lists, e.g. after an account was added in the settings window. */
   async function reload() {
-    [templates, programs, accounts, defaults] = await Promise.all([
+    [templates, programs, accounts, defaults, team] = await Promise.all([
       settingsApi.templates(),
       settingsApi.programs(true),
       api.listAccounts(),
       settingsApi.defaults(),
+      settingsApi.team().catch(() => [] as TeamMember[]),
     ]);
     // Preselect the default account (mount and later settings changes) until the
     // user overrides it; an unknown id falls back to "no account".
@@ -305,7 +311,6 @@
         accountId,
         remote: willHost ? { namespace: namespace || null, repoName: repoName.trim(), description, private: isPrivate } : null,
         invites: canInvite ? people : [],
-        role,
       });
       // List it right away, even if the dialog is closed without opening it.
       onAdded(result.path);
@@ -322,12 +327,13 @@
     { id: "push", label: "Upload" },
     { id: "invite", label: "Invitations" },
   ];
-  const ROLE_LABEL: Record<Role, string> = {
-    read: "Read (clone & pull)",
-    write: "Write (push)",
-    maintain: "Maintain",
-    admin: "Admin",
+  /** Team name for a username on the chosen host, else the username. */
+  const inviteeName = (who: string) => {
+    if (!account) return who;
+    const m = team.find((t) => inviteHandle(t, account!)?.who.toLowerCase() === who.toLowerCase());
+    return m ? m.name : who;
   };
+  const roleLabel = (r: Role) => (account ? rolesFor(account.provider).find((x) => x.id === r)?.label : null) ?? r;
 </script>
 
 <div class="backdrop" role="presentation">
@@ -524,17 +530,8 @@
               <div class="section">
                 <h3>Invite people</h3>
                 {#if canInvite}
-                  <p class="hint dim">
-                    {account.provider === "gitlab" ? "GitLab usernames or email addresses" : "Usernames on " + account.host}, one per line or comma-separated.
-                  </p>
-                  <div class="cols invite">
-                    <textarea rows="3" bind:value={inviteText} placeholder={account.provider === "gitlab" ? "alex\nsam@studio.com" : "alex\nsam"}></textarea>
-                    <label class="field">Access
-                      <select bind:value={role}>
-                        {#each Object.entries(ROLE_LABEL) as [r, l]}<option value={r}>{l}</option>{/each}
-                      </select>
-                    </label>
-                  </div>
+                  <p class="hint dim">People from your team with an account on {account.host}, or anyone by {account.provider === "gitlab" ? "username or email" : "username"}.</p>
+                  <InvitePicker {account} {team} bind:invitees bind:defaultRole={role} />
                 {:else}
                   <p class="hint dim">{account.provider === "bitbucket" ? "Bitbucket" : "This provider"} has no API for invitations. Invite people on the website after creating the project.</p>
                 {/if}
@@ -556,7 +553,9 @@
               {namespaces.find((n) => n.id === namespace)?.path ?? account?.username}/{repoName} · {isPrivate ? "private" : "public"}
             {:else}Local only{/if}
           </div>
-          {#if canInvite && people.length}<div><span class="dim">Invite</span> {people.join(", ")} · {ROLE_LABEL[role]}</div>{/if}
+          {#if canInvite && people.length}
+            <div><span class="dim">Invite</span> {people.map((p) => `${inviteeName(p.who)} (${roleLabel(p.role)})`).join(", ")}</div>
+          {/if}
         </div>
         {#if kind === "unity" && (preset || (template?.createEngineProject && !template.sourceDir))}
           <p class="dim small">Unity creates the project in batch mode. This can take a few minutes.</p>
@@ -814,8 +813,7 @@
     font-size: 12px;
   }
   .field input,
-  .field select,
-  textarea {
+  .field select {
     color: var(--text);
     font-size: 13px;
   }
@@ -831,13 +829,6 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 12px;
-  }
-  .invite {
-    grid-template-columns: 2fr 1fr;
-    align-items: start;
-  }
-  textarea {
-    resize: vertical;
   }
   .row {
     display: flex;

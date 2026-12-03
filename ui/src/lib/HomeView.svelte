@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { ask } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import DOMPurify from "dompurify";
   import { marked } from "marked";
+  import { onMount } from "svelte";
   import {
     api,
     entryOf,
@@ -16,7 +18,18 @@
     type TrackerKind,
   } from "./api";
   import Icon from "./Icon.svelte";
+  import InvitePicker from "./InvitePicker.svelte";
+  import PersonAvatar from "./PersonAvatar.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
+  import {
+    identityOn,
+    memberAvatar,
+    onSettingsChanged,
+    settingsApi,
+    teamPrefillSection,
+    type Invitee,
+    type TeamMember,
+  } from "./settingsApi";
   import TrackerWidget from "./TrackerWidget.svelte";
   import UpdateBanner from "./UpdateBanner.svelte";
 
@@ -41,8 +54,9 @@
   let loadError = $state<string | null>(null);
 
   let inviting = $state(false);
-  let inviteText = $state("");
+  let invitees = $state<Invitee[]>([]);
   let role = $state<Role>("write");
+  let team = $state<TeamMember[]>([]);
   let sending = $state(false);
   let results = $state<InviteResult[]>([]);
   let inviteError = $state<string | null>(null);
@@ -60,6 +74,55 @@
     api.projectReadme().then((r) => (readme = r), (e) => ((readme = null), (loadError = errorText(e))));
     api.repoStats().then((s) => (stats = s), (e) => (loadError = errorText(e)));
     loadAccess();
+  }
+
+  function loadTeam() {
+    settingsApi.team().then((t) => (team = t), () => {});
+  }
+
+  // Settings › Team changed (e.g. "Add to team" from here): pictures and names follow.
+  onMount(() => {
+    loadTeam();
+    const un = onSettingsChanged((what) => what === "team" && loadTeam());
+    return () => {
+      un.then((f) => f());
+    };
+  });
+
+  /** The team member behind a login on this project's host. */
+  function memberOf(login: string): TeamMember | null {
+    const a = access?.account;
+    if (!a) return null;
+    return team.find((m) => identityOn(m, a)?.username.toLowerCase() === login.toLowerCase()) ?? null;
+  }
+
+  /** Login whose removal is running. */
+  let removing = $state<string | null>(null);
+
+  async function removePerson(p: AccessView["people"][number]) {
+    const who = memberOf(p.login)?.name ?? p.name ?? p.login;
+    const ok = await ask(
+      p.pending
+        ? `Withdraw the invitation for ${who}?`
+        : `Remove ${who} from ${access?.repo}? They lose access to the repository on ${access?.host}. You can invite them again later.`,
+      { title: p.pending ? "Withdraw invitation" : "Remove from project", kind: "warning", okLabel: p.pending ? "Withdraw" : "Remove", cancelLabel: "Cancel" },
+    );
+    if (!ok) return;
+    removing = p.login;
+    inviteError = null;
+    try {
+      await api.removePerson(p);
+      await loadAccess();
+    } catch (e) {
+      inviteError = `Could not remove ${who}: ${errorText(e)}`;
+    } finally {
+      removing = null;
+    }
+  }
+
+  function addToTeam(login: string) {
+    const a = access?.account;
+    if (a) settingsApi.openSettings(teamPrefillSection({ provider: a.provider, host: a.host, username: login }));
   }
 
   async function loadAccess() {
@@ -166,34 +229,16 @@
 
   const members = $derived(access?.people.filter((p) => !p.pending) ?? []);
   const pending = $derived(access?.people.filter((p) => p.pending) ?? []);
-  const roles = $derived<{ id: Role; label: string }[]>(
-    access?.account?.provider === "github"
-      ? [
-          { id: "read", label: "Read" },
-          { id: "write", label: "Write" },
-          { id: "maintain", label: "Maintain" },
-          { id: "admin", label: "Admin" },
-        ]
-      : [
-          { id: "read", label: "Read" },
-          { id: "write", label: "Write" },
-          { id: "admin", label: access?.account?.provider === "gitlab" ? "Maintainer" : "Admin" },
-        ],
-  );
-  const invitePlaceholder = $derived(
-    access?.account?.provider === "gitlab" ? "Usernames or email addresses" : "Usernames, separated by commas",
-  );
-
   async function invite() {
-    const people = inviteText.split(/[\s,;]+/).map((p) => p.trim()).filter(Boolean);
-    if (!people.length) return;
+    if (!invitees.length) return;
     sending = true;
     inviteError = null;
     results = [];
     try {
-      results = await api.invitePeople(people, role);
-      // Keep the names that failed so they can be corrected.
-      inviteText = results.filter((r) => !r.ok).map((r) => r.who).join(", ");
+      results = await api.invitePeople(invitees.map(({ who, role }) => ({ who, role })));
+      // Keep the people that failed so they can be corrected.
+      const failed = new Set(results.filter((r) => !r.ok).map((r) => r.who.toLowerCase()));
+      invitees = invitees.filter((i) => failed.has(i.who.trim().replace(/^@/, "").toLowerCase()));
       if (results.every((r) => r.ok)) inviting = false;
       await loadAccess();
     } catch (e) {
@@ -203,9 +248,6 @@
     }
   }
 
-  function initials(name: string): string {
-    return name.replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-  }
 </script>
 
 <div class="home">
@@ -343,21 +385,26 @@
           {/if}
 
           {#if access.canInvite}
-            {#if inviting}
-              <form class="invite" onsubmit={(e) => { e.preventDefault(); invite(); }}>
-                <!-- svelte-ignore a11y_autofocus -->
-                <input placeholder={invitePlaceholder} bind:value={inviteText} autofocus disabled={sending} />
+            {#if inviting && access.account}
+              <div class="invite">
+                <InvitePicker
+                  account={access.account}
+                  {team}
+                  bind:invitees
+                  bind:defaultRole={role}
+                  exclude={access.people.map((p) => p.login)}
+                  compact
+                  autofocus
+                  disabled={sending}
+                />
                 <div class="row">
-                  <select bind:value={role} disabled={sending}>
-                    {#each roles as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
-                  </select>
                   <span class="spacer"></span>
-                  <button type="button" class="ghost" onclick={() => ((inviting = false), (results = []))}>Cancel</button>
-                  <button type="submit" class="primary" disabled={sending || !inviteText.trim()}>
-                    {sending ? "Inviting…" : "Invite"}
+                  <button class="ghost" onclick={() => ((inviting = false), (results = []), (invitees = []))}>Cancel</button>
+                  <button class="primary" disabled={sending || !invitees.length} onclick={invite}>
+                    {sending ? "Inviting…" : invitees.length > 1 ? `Invite ${invitees.length}` : "Invite"}
                   </button>
                 </div>
-              </form>
+              </div>
             {:else}
               <button class="add" onclick={() => ((inviting = true), (inviteError = null))}>
                 <Icon name="plus" size={14} /> Add people
@@ -386,27 +433,46 @@
 </div>
 
 {#snippet person(p: AccessView["people"][number])}
+  {@const m = memberOf(p.login)}
+  {@const label = m?.name ?? p.name ?? p.login}
   <li class:pending={p.pending}>
-    {#if p.avatarUrl}
-      <img class="avatar" src={p.avatarUrl} alt="" loading="lazy" />
-    {:else}
-      <span class="avatar initials">{initials(p.name ?? p.login)}</span>
-    {/if}
+    <PersonAvatar url={(m && memberAvatar(m)) || p.avatarUrl} name={label} size={28} />
     <span class="who">
       {#if p.webUrl}
-        <button class="link" onclick={() => openUrl(p.webUrl!)}>{p.name ?? p.login}</button>
+        <button class="link" onclick={() => openUrl(p.webUrl!)}>{label}</button>
       {:else}
-        <span>{p.name ?? p.login}</span>
+        <span>{label}</span>
       {/if}
-      {#if p.name}<span class="dim small">{p.login}</span>{/if}
+      {#if label !== p.login}<span class="dim small">{p.login}</span>{/if}
     </span>
+    {#if !m && !p.login.includes("@")}
+      <button class="ghost tiny add-team" title="Add {p.login} to Settings › Team" onclick={() => addToTeam(p.login)}>
+        <Icon name="users" size={12} />
+      </button>
+    {/if}
     {#if p.role}<span class="role">{p.role}</span>{/if}
+    {#if p.removable && access?.account && p.login.toLowerCase() !== access.account.username.toLowerCase()}
+      <button
+        class="ghost tiny remove"
+        class:busy={removing === p.login}
+        title={p.pending ? `Withdraw the invitation for ${p.login}` : `Remove ${p.login} from this project`}
+        disabled={!!removing}
+        onclick={() => removePerson(p)}
+      >
+        {#if removing === p.login}<span class="spin"><Icon name="fetch" size={12} /></span>{:else}<Icon name="x" size={12} />{/if}
+      </button>
+    {:else if access?.canInvite}
+      <!-- Same width as the remove button, so the role badges line up. -->
+      <span class="remove-slot"></span>
+    {/if}
   </li>
 {/snippet}
 
 <style>
   .home {
     height: 100%;
+    /* Lets .side size itself to the visible height (100cqh). */
+    container-type: size;
     overflow-x: hidden;
     overflow-y: auto;
     padding: 18px 22px 32px;
@@ -460,6 +526,12 @@
     gap: 16px;
     position: sticky;
     top: 0;
+    /* Sticky alone lets the column run past the window bottom, out of reach:
+       cap it at the visible height of .home (minus its padding) and scroll it. */
+    max-height: calc(100cqh - 50px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
   .empty {
     display: flex;
@@ -622,21 +694,24 @@
   .people li.pending {
     opacity: 0.7;
   }
-  .avatar {
-    width: 28px;
-    height: 28px;
-    flex: none;
-    border-radius: 50%;
-    background: var(--bg-3);
-    object-fit: cover;
+  .add-team,
+  .remove {
+    opacity: 0;
   }
-  .initials {
-    display: grid;
-    place-items: center;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--text-dim);
-    border: 1px solid var(--border);
+  .people li:hover .add-team,
+  .people li:hover .remove,
+  .add-team:focus-visible,
+  .remove:focus-visible,
+  .remove.busy {
+    opacity: 1;
+  }
+  .remove,
+  .remove-slot {
+    width: 22px;
+    flex: none;
+  }
+  .remove:hover:not(:disabled) {
+    color: var(--deleted);
   }
   .who {
     flex: 1;
@@ -696,14 +771,6 @@
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-  select {
-    font: inherit;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 0;
-    padding: 4px 6px;
   }
   .results {
     list-style: none;

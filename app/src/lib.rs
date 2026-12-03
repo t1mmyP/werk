@@ -11,6 +11,7 @@ mod new_project;
 mod onboarding;
 mod project;
 mod settings;
+mod team;
 mod terminal;
 mod tracker;
 mod touchdesigner;
@@ -982,6 +983,7 @@ pub fn run() {
             home::repo_stats,
             home::repo_access,
             home::invite_people,
+            home::remove_person,
             tracker::tracker_context,
             tracker::tracker_list,
             tracker::tracker_detail,
@@ -1020,6 +1022,11 @@ pub fn run() {
             settings::get_defaults,
             settings::save_defaults,
             settings::hosting_namespaces,
+            team::list_team,
+            team::save_team_member,
+            team::delete_team_member,
+            team::lookup_host_user,
+            team::scan_team_candidates,
             new_project::check_project_target,
             new_project::project_slug,
             new_project::create_project,

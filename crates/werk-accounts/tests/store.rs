@@ -107,3 +107,46 @@ fn guesses_the_account_of_a_repository() {
     assert_eq!(guess(&[], None, Some(&private.id), Some(&work.id)).as_deref(), Some("firma"));
     assert_eq!(guess(&[], None, Some(&private.id), None), None);
 }
+
+fn identity(provider: Provider, host: &str, username: &str) -> werk_accounts::TeamIdentity {
+    werk_accounts::TeamIdentity { provider, host: host.into(), username: username.into(), avatar_url: None, display_name: None }
+}
+
+#[test]
+fn team_identities_belong_to_one_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let alex = store
+        .save_team_member(werk_accounts::TeamMember {
+            name: "  Alex Kim ".into(),
+            identities: vec![identity(Provider::GitHub, "https://GitHub.com/", "@alexk")],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!alex.id.is_empty());
+    assert_eq!(alex.name, "Alex Kim");
+    assert_eq!(alex.identities[0].host, "github.com");
+    assert_eq!(alex.identities[0].username, "alexk");
+
+    // A name is derived from the identity when left empty.
+    let sam = store
+        .save_team_member(werk_accounts::TeamMember {
+            identities: vec![identity(Provider::GitLab, "", "sam")],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(sam.name, "sam");
+    assert_eq!(sam.identities[0].host, "gitlab.com");
+
+    // Adding alex's GitHub account to sam moves it over.
+    let mut sam2 = sam.clone();
+    sam2.identities.push(identity(Provider::GitHub, "github.com", "AlexK"));
+    store.save_team_member(sam2).unwrap();
+    let team = store.team().unwrap();
+    assert_eq!(team.len(), 2);
+    assert!(team.iter().find(|m| m.id == alex.id).unwrap().identities.is_empty());
+    assert_eq!(team.iter().find(|m| m.id == sam.id).unwrap().identities.len(), 2);
+
+    store.delete_team_member(&alex.id).unwrap();
+    assert_eq!(store.team().unwrap().len(), 1);
+}
