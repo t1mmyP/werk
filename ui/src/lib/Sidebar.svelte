@@ -156,8 +156,9 @@
     }
   }
 
-  async function removeOnRemote(b: BranchInfo) {
-    const { remote: r, branch } = splitRemote(b.name);
+  /** Deletes a remote branch, given by its full name (e.g. "origin/feature"). */
+  async function removeOnRemote(name: string) {
+    const { remote: r, branch } = splitRemote(name);
     const ok = await ask(`Delete "${branch}" on ${r}? Other people will no longer see it there.`, {
       title: "Delete remote branch",
       kind: "warning",
@@ -203,10 +204,6 @@
     saveCollapsed();
   }
 
-  // Folders that start closed store "open:<key>" in the same set once opened.
-  const isOpen = (key: string) => collapsed.has(`open:${key}`);
-  const toggleClosed = (key: string) => toggle(`open:${key}`);
-
   // ---- Branch names as folders: "feature/login" sits in folder "feature" -----
 
   type TreeNode<T> = { name: string; key: string; dirs: TreeNode<T>[]; items: { label: string; item: T }[] };
@@ -237,32 +234,24 @@
 
   const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
-  const localTree = $derived(tree("b", local.map((b) => ({ path: b.name, item: b }))));
-
-  /** Remote branches a local branch tracks: already listed under Branches. */
+  /** Remote branches a local branch tracks: the local branch stands for them. */
   const tracked = $derived(new Set(local.map((b) => b.upstream).filter((u): u is string => !!u)));
 
-  /** Key of the (initially closed) folder holding a remote's tracked branches. */
-  const trackedKey = (remote: string) => `r:${remote}/~local`;
+  /** Branches only on a remote (no local branch tracks them): listed under Branches, dimmed. */
+  const remoteOnly = $derived(remote.filter((b) => !tracked.has(b.name)));
 
-  /**
-   * Remote branches grouped by remote; remotes without fetched branches are listed too.
-   * Branches that also exist locally go into a separate folder, so they are not listed twice.
-   */
+  /** Path of a branch in the Branches tree: remote-only ones without their remote prefix. */
+  const treePath = (b: BranchInfo) => (b.kind === "local" ? b.name : splitRemote(b.name).branch);
+
+  const localTree = $derived(tree("b", [...local, ...remoteOnly].map((b) => ({ path: treePath(b), item: b }))));
+
+  /** Each remote with where it points (host icon and address). */
   const remoteGroups = $derived.by(() => {
     const names = [...new Set([...remotes.map((r) => r.name), ...info.remotes])].sort(byName);
     return names.map((name) => {
-      const entries = remote
-        .filter((b) => splitRemote(b.name).remote === name)
-        .map((b) => ({ path: splitRemote(b.name).branch, item: b }));
-      const host = remoteHosts.find((r) => r.name === name);
-      return {
-        remote: remotes.find((r) => r.name === name) ?? { name, url: "", pushUrl: null },
-        host,
-        address: host?.url ? remoteAddress(host) : (remotes.find((r) => r.name === name)?.url ?? ""),
-        tree: tree(`r:${name}`, entries.filter((e) => !tracked.has(e.item.name))),
-        trackedTree: tree(trackedKey(name), entries.filter((e) => tracked.has(e.item.name))),
-      };
+      const r = remotes.find((x) => x.name === name) ?? { name, url: "", pushUrl: null };
+      const host = remoteHosts.find((x) => x.name === name);
+      return { remote: r, host, address: host?.url ? remoteAddress(host) : r.url };
     });
   });
 
@@ -273,7 +262,8 @@
   }
 
   /** A click selects the branch; clicking the selected one again clears it. */
-  const pick = (b: BranchInfo) => onSelectBranch(selectedBranch === b.name ? null : b.name);
+  const pick = (b: BranchInfo) =>
+    onSelectBranch(selectedBranch === b.name || (!!b.upstream && selectedBranch === b.upstream) ? null : b.name);
 
   // A branch selected elsewhere (History labels): open its section and folders, scroll to it.
   let scrollEl = $state<HTMLElement | null>(null);
@@ -281,28 +271,18 @@
     const name = selectedBranch;
     if (!name) return;
     untrack(() => {
-      const b = branches.find((x) => x.name === name);
+      // A tracked remote branch is shown by the local branch that tracks it.
+      const b = local.find((x) => x.upstream === name) ?? branches.find((x) => x.name === name);
       if (!b) return;
-      const keys: string[] = [];
-      if (b.kind === "local") {
-        keys.push("branches");
-        const parts = b.name.split("/");
-        for (let i = 1; i < parts.length; i++) keys.push(`b/${parts.slice(0, i).join("/")}`);
-      } else {
-        const { remote: r, branch } = splitRemote(b.name);
-        keys.push("remotes", `r:${r}`);
-        const base = tracked.has(b.name) ? trackedKey(r) : `r:${r}`;
-        const parts = branch.split("/");
-        for (let i = 1; i < parts.length; i++) keys.push(`${base}/${parts.slice(0, i).join("/")}`);
-      }
-      const openTracked = b.kind === "remote" && tracked.has(b.name) ? `open:${trackedKey(splitRemote(b.name).remote)}` : null;
-      if (keys.some((k) => collapsed.has(k)) || (openTracked && !collapsed.has(openTracked))) {
+      const keys = ["branches"];
+      const parts = treePath(b).split("/");
+      for (let i = 1; i < parts.length; i++) keys.push(`b/${parts.slice(0, i).join("/")}`);
+      if (keys.some((k) => collapsed.has(k))) {
         keys.forEach((k) => collapsed.delete(k));
-        if (openTracked) collapsed.add(openTracked);
         saveCollapsed();
       }
       requestAnimationFrame(() =>
-        scrollEl?.querySelector(`[data-branch="${CSS.escape(name)}"]`)?.scrollIntoView({ block: "nearest" }),
+        scrollEl?.querySelector(`[data-branch="${CSS.escape(b.name)}"]`)?.scrollIntoView({ block: "nearest" }),
       );
     });
   });
@@ -331,6 +311,9 @@
       { label: "Copy name", icon: "copy", run: () => copy(b.name) },
       { separator: true },
       { label: "Delete…", icon: "trash", danger: true, disabled: b.isHead, run: () => remove(b) },
+      ...(b.upstream
+        ? [{ label: `Delete ${b.upstream} on remote…`, icon: "trash" as const, danger: true, run: () => removeOnRemote(b.upstream!) }]
+        : []),
     ]);
   }
 
@@ -350,7 +333,7 @@
       { label: "Show in history", icon: "history", disabled: !b.target, run: () => b.target && onReveal(b.target) },
       { label: "Copy name", icon: "copy", run: () => copy(b.name) },
       { separator: true },
-      { label: "Delete on remote…", icon: "trash", danger: true, run: () => removeOnRemote(b) },
+      { label: "Delete on remote…", icon: "trash", danger: true, run: () => removeOnRemote(b.name) },
     ]);
   }
 
@@ -499,7 +482,7 @@
   </div>
 
   <div class="scroll" bind:this={scrollEl}>
-    {@render section("branches", "Branches", local.length, branchesBody, newBranchButton)}
+    {@render section("branches", "Branches", count(localTree), branchesBody, newBranchButton)}
     {@render section("remotes", "Remotes", remoteGroups.length, remotesBody, addRemoteButton)}
     {@render section("tags", "Tags", tags.length, tagsBody)}
     {@render section("stashes", "Stashes", stashes.length, stashesBody)}
@@ -556,42 +539,40 @@
     {#if !collapsed.has(d.key)}{@render localNode(d, depth + 1)}{/if}
   {/each}
   {#each n.items as { label, item: b } (b.name)}
-    <li
-      class:head={b.isHead}
-      class:selected={selectedBranch === b.name}
-      data-branch={b.name}
-      style:padding-left="{8 + depth * 12}px"
-      onclick={() => pick(b)}
-      ondblclick={() => !b.isHead && run(() => api.checkout(b.name, false))}
-      oncontextmenu={(e) => localMenu(e, b)}
-      title={`${b.name}${b.upstream ? ` – tracks ${b.upstream}` : b.upstreamGone ? " – its remote branch was deleted" : " – no upstream"}\nDouble-click to check out, right-click for more`}
-    >
-      <span class="dot">{b.isHead ? "●" : ""}</span>
-      <span class="bname">{label}</span>
-      {#if b.upstreamGone}<span class="badge gone">gone</span>{/if}
-      {#if b.ahead}<span class="badge">↑{b.ahead}</span>{/if}
-      {#if b.behind}<span class="badge">↓{b.behind}</span>{/if}
-    </li>
-  {/each}
-{/snippet}
-
-{#snippet remoteNode(n: TreeNode<BranchInfo>, depth: number)}
-  {#each n.dirs as d (d.key)}
-    {@render folder(d.key, d.name, count(d), depth)}
-    {#if !collapsed.has(d.key)}{@render remoteNode(d, depth + 1)}{/if}
-  {/each}
-  {#each n.items as { label, item: b } (b.name)}
-    <li
-      class:selected={selectedBranch === b.name}
-      data-branch={b.name}
-      style:padding-left="{8 + depth * 12}px"
-      onclick={() => pick(b)}
-      ondblclick={() => checkoutRemote(b)}
-      oncontextmenu={(e) => remoteBranchMenu(e, b)}
-      title="{b.name}&#10;Double-click to check out, right-click for more"
-    >
-      <span class="dot"></span><span class="bname dim">{label}</span>
-    </li>
+    {#if b.kind === "local"}
+      <li
+        class:head={b.isHead}
+        class:selected={selectedBranch === b.name || (!!b.upstream && selectedBranch === b.upstream)}
+        data-branch={b.name}
+        style:padding-left="{8 + depth * 12}px"
+        onclick={() => pick(b)}
+        ondblclick={() => !b.isHead && run(() => api.checkout(b.name, false))}
+        oncontextmenu={(e) => localMenu(e, b)}
+        title={`${b.name}${b.upstream ? ` – tracks ${b.upstream}` : b.upstreamGone ? " – its remote branch was deleted" : " – not on a remote"}\nDouble-click to check out, right-click for more`}
+      >
+        <span class="dot">{b.isHead ? "●" : ""}</span>
+        <span class="bname">{label}</span>
+        {#if b.upstreamGone}<span class="badge gone">gone</span>{/if}
+        {#if b.ahead}<span class="badge">↑{b.ahead}</span>{/if}
+        {#if b.behind}<span class="badge">↓{b.behind}</span>{/if}
+      </li>
+    {:else}
+      {@const r = splitRemote(b.name).remote}
+      <li
+        class="remote-only"
+        class:selected={selectedBranch === b.name}
+        data-branch={b.name}
+        style:padding-left="{8 + depth * 12}px"
+        onclick={() => pick(b)}
+        ondblclick={() => checkoutRemote(b)}
+        oncontextmenu={(e) => remoteBranchMenu(e, b)}
+        title="{b.name} – only on {r}, not checked out&#10;Double-click to check out, right-click for more"
+      >
+        <span class="dot"><Icon name="cloud" size={10} /></span>
+        <span class="bname">{label}</span>
+        {#if remoteGroups.length > 1}<span class="dim small">{r}</span>{/if}
+      </li>
+    {/if}
   {/each}
 {/snippet}
 
@@ -615,40 +596,17 @@
   </ul>
 {/snippet}
 
-{#snippet remoteExtra(r: RemoteInfo, n: number)}
-  <span class="dim small" title={r.url}>{n}</span>
-{/snippet}
-
 {#snippet remotesBody()}
   <ul>
     {#each remoteGroups as g (g.remote.name)}
-      {@const key = `r:${g.remote.name}`}
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <li class="folder remote-root" onclick={() => toggle(key)} oncontextmenu={(e) => remoteMenu(e, g.remote)}
+      <li class="remote-row" oncontextmenu={(e) => remoteMenu(e, g.remote)}
         title="{g.remote.name}: {g.remote.url || 'no URL'}&#10;Right-click to fetch, open, edit or remove">
-        <span class="chev" class:open={!collapsed.has(key)}><Icon name="chevron" size={11} /></span>
-        {#if g.host}<ProviderIcon name={g.host.icon} size={13} />{:else}<Icon name="cloud" size={13} />{/if}
+        {#if g.host}<ProviderIcon name={g.host.icon} size={14} />{:else}<Icon name="cloud" size={14} />{/if}
         <span class="remote-id">
           <span class="bname">{g.remote.name}</span>
           {#if g.address}<span class="remote-addr">{g.address}</span>{/if}
         </span>
-        {@render remoteExtra(g.remote, count(g.tree))}
       </li>
-      {#if !collapsed.has(key)}
-        {@render remoteNode(g.tree, 1)}
-        {#if g.trackedTree.items.length || g.trackedTree.dirs.length}
-          {@const tk = trackedKey(g.remote.name)}
-          {@const n = count(g.trackedTree)}
-          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-          <li class="folder tracked" style:padding-left="20px" onclick={() => toggleClosed(tk)}
-            title="{n} branch{n === 1 ? '' : 'es'} on {g.remote.name} that you also have locally (under Branches)">
-            <span class="chev" class:open={isOpen(tk)}><Icon name="chevron" size={11} /></span>
-            <span class="bname">Also local</span>
-            <span class="dim small">{n}</span>
-          </li>
-          {#if isOpen(tk)}{@render remoteNode(g.trackedTree, 2)}{/if}
-        {/if}
-      {/if}
     {:else}
       <li class="dim empty-row">No remote. Add one with +</li>
     {/each}
@@ -890,8 +848,15 @@
   li.folder:hover {
     color: var(--text);
   }
-  li.remote-root {
-    color: var(--text);
+  li.remote-row {
+    gap: 7px;
+    padding-left: 12px;
+  }
+  li.remote-only .bname {
+    color: var(--text-dim);
+  }
+  li.remote-only .dot {
+    color: var(--text-dim);
   }
   .remote-id {
     display: flex;
@@ -906,9 +871,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  li.tracked .bname {
-    font-style: italic;
   }
   .badge.gone {
     color: var(--modified);
