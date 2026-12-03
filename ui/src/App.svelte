@@ -36,7 +36,7 @@
   import { listTracker, resetTrackerCounts, setOpenCount, tracker, TRACKER_PAGE } from "./lib/trackerStore.svelte";
   import ReleasesView from "./lib/ReleasesView.svelte";
   import TitleBar from "./lib/TitleBar.svelte";
-  import { dragRegion } from "./lib/window";
+  import { dragRegion, isMac } from "./lib/window";
   import { onSettingsChanged, onShowFirstBoot, settingsApi, type SettingsSection } from "./lib/settingsApi";
   import FirstBoot from "./lib/onboarding/FirstBoot.svelte";
 
@@ -121,6 +121,33 @@
     localStorage.setItem(FIRST_BOOT_KEY, "1");
   }
 
+  // Sidebar collapsed or not, remembered across projects and restarts.
+  const SIDEBAR_KEY = "werk.sidebarCollapsed";
+  let sidebarCollapsed = $state(localStorage.getItem(SIDEBAR_KEY) === "1");
+  const sidebarChord = isMac ? "⌘B" : "Ctrl+B";
+
+  function toggleSidebar() {
+    sidebarCollapsed = !sidebarCollapsed;
+    sidebarPeek = false;
+    clearTimeout(peekTimer);
+    localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? "1" : "0");
+  }
+
+  // While collapsed, hovering the toggle slides the sidebar in over the page.
+  // It stays while the pointer is on the toggle or the sidebar (menus and
+  // dialogs it opens are part of it) and slides out shortly after leaving.
+  let sidebarPeek = $state(false);
+  let peekTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function openPeek() {
+    clearTimeout(peekTimer);
+    if (sidebarCollapsed) sidebarPeek = true;
+  }
+  function closePeekSoon() {
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => (sidebarPeek = false), 300);
+  }
+
   const current = $derived(branches.find((b) => b.isHead));
   const changeCount = $derived(status.length);
 
@@ -138,6 +165,10 @@
       if (e.key === "F5") {
         e.preventDefault();
         if (info) refresh();
+      } else if (e.code === "KeyB" && info && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey) {
+        // Ctrl+B (Cmd+B on macOS) shows or hides the sidebar.
+        e.preventDefault();
+        toggleSidebar();
       } else if (e.code === "KeyO" && !e.shiftKey && info && isCtrlAltChord(e)) {
         // Ctrl+Alt+O (Cmd+Alt+O on macOS) opens the project folder in Explorer / Finder.
         e.preventDefault();
@@ -592,6 +623,18 @@
       <button class="back" onclick={closeRepo} title="Back to all projects" aria-label="Back to all projects">
         <Icon name="back" size={17} />
       </button>
+      <button
+        class="sidebar-toggle"
+        onclick={toggleSidebar}
+        onmouseenter={openPeek}
+        onmouseleave={closePeekSoon}
+        title={`${sidebarCollapsed ? "Show" : "Hide"} sidebar (${sidebarChord})`}
+        aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+        aria-expanded={!sidebarCollapsed}
+        aria-controls="sidebar"
+      >
+        <Icon name="sidebar" size={17} />
+      </button>
       <span class="divider"></span>
       <Tabs
         tabs={[
@@ -641,6 +684,18 @@
     </header>
 
     <div class="body">
+      <div class="side-slot" class:collapsed={sidebarCollapsed}></div>
+      <div
+        class="side"
+        id="sidebar"
+        role="region"
+        aria-label="Sidebar"
+        class:collapsed={sidebarCollapsed}
+        class:peek={sidebarCollapsed && sidebarPeek}
+        inert={sidebarCollapsed && !sidebarPeek}
+        onmouseenter={openPeek}
+        onmouseleave={() => sidebarCollapsed && closePeekSoon()}
+      >
       <Sidebar
         {info}
         {displayName}
@@ -657,6 +712,7 @@
         onSelectBranch={selectBranch}
         onPush={(b) => openPush(false, b)}
       />
+      </div>
       <main>
         {#if tab === "home"}
           <HomeView {info} onManageAccounts={() => openSettings("accounts")} onOpenTracker={openTracker} onOpenRelease={openRelease} />
@@ -742,7 +798,8 @@
     background: var(--bg-2);
     user-select: none;
   }
-  .back {
+  .back,
+  .sidebar-toggle {
     width: 32px;
     height: 32px;
     display: grid;
@@ -755,7 +812,8 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     transition: background 0.12s, color 0.12s;
   }
-  .back:hover:not(:disabled) {
+  .back:hover:not(:disabled),
+  .sidebar-toggle:hover:not(:disabled) {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-fg);
@@ -835,6 +893,7 @@
     transform: rotate(60deg);
   }
   .body {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -842,6 +901,40 @@
   main {
     flex: 1;
     min-width: 0;
+  }
+  /* Holds the sidebar's room in the layout; shrinks to 0 when collapsed. */
+  .side-slot {
+    flex: none;
+    width: 240px;
+    transition: width 0.18s ease;
+  }
+  .side-slot.collapsed {
+    width: 0;
+  }
+  /* The sidebar itself floats over the slot, so it can also slide in over the
+     page (peek). Moved with `left`, not `transform`: a transform would become
+     the containing block of its fixed-position menus and dialogs. */
+  .side {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    display: flex;
+    transition: left 0.18s ease, box-shadow 0.18s ease;
+  }
+  .side.collapsed {
+    left: -260px;
+  }
+  .side.peek {
+    left: 0;
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .side-slot,
+    .side {
+      transition: none;
+    }
   }
   .toast {
     position: fixed;
