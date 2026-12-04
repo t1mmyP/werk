@@ -210,16 +210,28 @@ pub async fn clone_repo(app: AppHandle, state: State<'_, AppState>, request: Clo
         let root = parent.join(request.folder_name.trim());
         let root_arg = root.to_string_lossy().into_owned();
 
-        let mut cli = GitCli::new(&parent);
-        if let Some(a) = &account {
-            let exe = std::env::current_exe().map_err(err)?;
-            cli = cli.with_auth(werk_accounts::git_auth(a, &exe));
-        }
+        let auth = match &account {
+            Some(a) => werk_accounts::git_auth(a, &std::env::current_exe().map_err(err)?),
+            None => Default::default(),
+        };
+        let cli = GitCli::new(&parent).with_auth(auth.clone());
         let _ = app.emit(PROGRESS_EVENT, CloneProgress { line: format!("Cloning into {}", root.display()) });
-        cli.run_with_progress(&["clone", "--progress", "--", &url, &root_arg], |line| {
+        let progress = |line: &str| {
             let _ = app.emit(PROGRESS_EVENT, CloneProgress { line: line.to_string() });
-        })
-        .map_err(err)?;
+        };
+        // Clone without checkout, then check out as a second step. During a
+        // checkout inside `git clone`, Git LFS installs its hooks, and Git 2.45.1
+        // aborts the clone when a hook shows up ("active `post-checkout` hook
+        // found during `git clone`"). Outside the clone the check does not apply,
+        // so this works with every Git version and keeps clone protection on.
+        cli.run_with_progress(&["clone", "--progress", "--no-checkout", "--", &url, &root_arg], progress)
+            .map_err(err)?;
+        let checkout = GitCli::new(&root).with_auth(auth);
+        // An empty repository has no HEAD yet: nothing to check out.
+        if checkout.run(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
+            let _ = app.emit(PROGRESS_EVENT, CloneProgress { line: "Checking out files".into() });
+            checkout.run_with_progress(&["checkout", "--force", "--progress"], progress).map_err(err)?;
+        }
 
         // Commit identity + account, like a project created in werk.
         let repo = Repo::open(&root).map_err(err)?;
