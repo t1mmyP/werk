@@ -9,6 +9,7 @@
 //! and to notice when the file has fallen behind the project (e.g. after an
 //! engine upgrade).
 
+pub mod assets;
 mod detect;
 mod icon;
 mod model;

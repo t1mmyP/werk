@@ -18,6 +18,7 @@ tauri-plugin-dialog = "2"
 serde.workspace = true
 serde_json.workspace = true
 git2.workspace = true
+werk-assets.workspace = true
 werk-git.workspace = true
 werk-accounts.workspace = true
 werk-project.workspace = true

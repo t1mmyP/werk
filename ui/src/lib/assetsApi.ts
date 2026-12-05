@@ -1,0 +1,128 @@
+// Typed wrappers around the asset commands in app/src/assets.rs.
+// Types mirror crates/werk-assets and crates/werk-git/src/assets.rs (camelCase via serde).
+import { invoke } from "@tauri-apps/api/core";
+import type { CommitInfo } from "./api";
+
+export interface AssetVersion {
+  number: number;
+  /** "v003" */
+  label: string;
+  commit: string;
+  shortCommit: string;
+  author: string;
+  email: string;
+  time: number;
+  note: string;
+  /** The asset's name when this version was published. */
+  assetName: string | null;
+  /** Whether the remote has it; null without a remote. */
+  published: boolean | null;
+}
+
+export interface AssetSummary {
+  id: string;
+  name: string;
+  kind: string;
+  description: string | null;
+  members: string[];
+  includes: string[];
+  thumbnail: string | null;
+  /** Repo-relative path of the manifest. */
+  path: string;
+  latest: AssetVersion | null;
+  versionCount: number;
+  /** Commits changed the asset's files since the latest version. */
+  changedSinceLatest: boolean;
+  /** Asset files with uncommitted changes. */
+  dirty: string[];
+  manifestDirty: boolean;
+}
+
+export interface AssetTestState {
+  assetId: string;
+  assetName: string;
+  number: number;
+  label: string;
+  commit: string;
+  stash: string | null;
+  paths: string[];
+  started: number;
+}
+
+export interface AssetList {
+  assets: AssetSummary[];
+  /** Manifests that could not be read: [path, error]. */
+  broken: [string, string][];
+  test: AssetTestState | null;
+  kinds: string[];
+  hasRemote: boolean;
+}
+
+export interface MemberPreview {
+  count: number;
+  paths: string[];
+}
+
+export interface AssetDetail {
+  asset: AssetSummary;
+  versions: AssetVersion[];
+  commits: CommitInfo[];
+  files: MemberPreview;
+}
+
+export interface AssetInput {
+  name: string;
+  kind: string;
+  description: string | null;
+  members: string[];
+  thumbnail: string | null;
+}
+
+export interface AssetSyncReport {
+  remote: boolean;
+  fetched: number;
+  pushed: number;
+  /** [asset id, old number, new number] */
+  renumbered: [string, number, number][];
+}
+
+export type RestoreMode = "test" | "overwrite";
+export type DirtyAction = "abort" | "stash" | "discard";
+
+export const assetsApi = {
+  list: () => invoke<AssetList>("assets_list"),
+  detail: (id: string) => invoke<AssetDetail>("asset_detail", { id }),
+  previewMembers: (members: string[]) => invoke<MemberPreview>("asset_preview_members", { members }),
+  create: (input: AssetInput) => invoke<AssetSummary>("asset_create", { input }),
+  update: (id: string, input: AssetInput) => invoke<AssetSummary>("asset_update", { id, input }),
+  remove: (id: string) => invoke<void>("asset_delete", { id }),
+  publish: (id: string, note: string, commitMessage: string | null, push: boolean) =>
+    invoke<{ version: AssetVersion; pushError: string | null }>("asset_publish", { id, note, commitMessage, push }),
+  sync: (push: boolean) => invoke<AssetSyncReport>("asset_sync", { push }),
+  restore: (id: string, number: number, mode: RestoreMode, dirty: DirtyAction) =>
+    invoke<{ changed: number; stashed: boolean }>("asset_restore", { id, number, mode, dirty }),
+  testState: () => invoke<AssetTestState | null>("asset_test_state"),
+  keepTest: () => invoke<void>("asset_test_keep"),
+  discardTest: () => invoke<void>("asset_test_discard"),
+  /** A picked file or folder as a repo-relative member entry (null: outside the project). */
+  memberPath: (path: string) => invoke<string | null>("asset_member_path", { path }),
+  thumbnail: (id: string) => invoke<string | null>("asset_thumbnail", { id }),
+};
+
+export const KIND_LABELS: Record<string, string> = {
+  character: "Character",
+  prop: "Prop",
+  environment: "Environment",
+  material: "Material",
+  vfx: "VFX",
+  level: "Level",
+  other: "Other",
+};
+
+export function kindLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+
+export function nextLabel(latest: AssetVersion | null): string {
+  return `v${String((latest?.number ?? 0) + 1).padStart(3, "0")}`;
+}

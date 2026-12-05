@@ -1,0 +1,162 @@
+//! The Assets tab: named groups of files with published versions (v001, v002, …)
+//! that can be tested or restored. The logic lives in `werk-assets`.
+
+use base64::Engine as _;
+use tauri::State;
+use werk_assets::{
+    AssetDetail, AssetInput, AssetList, AssetSummary, DirtyAction, MemberPreview, PublishResult, RestoreMode,
+    RestoreResult,
+};
+use werk_git::{AssetSyncReport, Repo};
+
+use crate::{current_repo, err, open_with_auth, updater, AppState, CmdResult};
+
+/// Opens the current repository on a worker thread and runs `f` with it.
+async fn with_assets<T, F>(state: State<'_, AppState>, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Repo) -> werk_assets::Result<T> + Send + 'static,
+{
+    let path = current_repo(&state)?;
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _busy = updater::GitBusy::start();
+        let repo = open_with_auth(&store, &path)?;
+        f(&repo).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn assets_list(state: State<'_, AppState>) -> CmdResult<AssetList> {
+    with_assets(state, werk_assets::list).await
+}
+
+#[tauri::command]
+pub async fn asset_detail(state: State<'_, AppState>, id: String) -> CmdResult<AssetDetail> {
+    with_assets(state, move |r| werk_assets::detail(r, &id)).await
+}
+
+/// Which files the member patterns cover (live preview while editing).
+#[tauri::command]
+pub async fn asset_preview_members(state: State<'_, AppState>, members: Vec<String>) -> CmdResult<MemberPreview> {
+    with_assets(state, move |r| werk_assets::preview_members(r, &members)).await
+}
+
+#[tauri::command]
+pub async fn asset_create(state: State<'_, AppState>, input: AssetInput) -> CmdResult<AssetSummary> {
+    with_assets(state, move |r| werk_assets::create(r, input)).await
+}
+
+#[tauri::command]
+pub async fn asset_update(state: State<'_, AppState>, id: String, input: AssetInput) -> CmdResult<AssetSummary> {
+    with_assets(state, move |r| werk_assets::update(r, &id, input)).await
+}
+
+#[tauri::command]
+pub async fn asset_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_assets(state, move |r| werk_assets::delete(r, &id)).await
+}
+
+#[tauri::command]
+pub async fn asset_publish(
+    state: State<'_, AppState>,
+    id: String,
+    note: String,
+    commit_message: Option<String>,
+    push: bool,
+) -> CmdResult<PublishResult> {
+    with_assets(state, move |r| werk_assets::publish(r, &id, &note, commit_message.as_deref(), push)).await
+}
+
+/// Fetches versions others published; with `push`, uploads local ones.
+#[tauri::command]
+pub async fn asset_sync(state: State<'_, AppState>, push: bool) -> CmdResult<AssetSyncReport> {
+    with_assets(state, move |r| werk_assets::sync(r, push)).await
+}
+
+#[tauri::command]
+pub async fn asset_restore(
+    state: State<'_, AppState>,
+    id: String,
+    number: u32,
+    mode: RestoreMode,
+    dirty: DirtyAction,
+) -> CmdResult<RestoreResult> {
+    with_assets(state, move |r| werk_assets::restore(r, &id, number, mode, dirty)).await
+}
+
+/// The running test, if any (for the banner shown on every tab).
+#[tauri::command]
+pub async fn asset_test_state(state: State<'_, AppState>) -> CmdResult<Option<werk_assets::TestState>> {
+    with_assets(state, werk_assets::test_state).await
+}
+
+#[tauri::command]
+pub async fn asset_test_keep(state: State<'_, AppState>) -> CmdResult<()> {
+    with_assets(state, werk_assets::keep_test).await
+}
+
+#[tauri::command]
+pub async fn asset_test_discard(state: State<'_, AppState>) -> CmdResult<()> {
+    with_assets(state, werk_assets::discard_test).await
+}
+
+/// A picked file or folder as a member entry: repo-relative, folders as-is.
+#[tauri::command]
+pub async fn asset_member_path(state: State<'_, AppState>, path: String) -> CmdResult<Option<String>> {
+    let root = current_repo(&state)?;
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    let picked = std::fs::canonicalize(&path).unwrap_or_else(|_| path.into());
+    Ok(werk_project::relative_to(&root, &picked).filter(|p| p != "."))
+}
+
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+
+fn ext(path: &str) -> String {
+    path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+}
+
+fn data_url(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// The picture for one file: an image as it is, an Unreal package's editor thumbnail.
+fn picture(repo: &Repo, path: &str) -> Option<String> {
+    let e = ext(path);
+    if IMAGE_EXTS.contains(&e.as_str()) {
+        let bytes = repo.working_file_bytes(path, "workdir").ok()?;
+        let mime = match e.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            other => return Some(data_url(&format!("image/{other}"), &bytes)),
+        };
+        return Some(data_url(mime, &bytes));
+    }
+    if e == "uasset" || e == "umap" {
+        let bytes = repo.working_file_bytes(path, "workdir").ok()?;
+        let t = werk_uasset::read(&bytes).ok()?.thumbnail?;
+        return Some(data_url(t.format.mime(), &t.data));
+    }
+    None
+}
+
+/// The asset's picture as a data URL: the manifest's `thumbnail`, else the
+/// first Unreal package with an editor thumbnail, else the first image.
+#[tauri::command]
+pub async fn asset_thumbnail(state: State<'_, AppState>, id: String) -> CmdResult<Option<String>> {
+    with_assets(state, move |repo| {
+        let manifest = werk_assets::manifest_of(repo, &id)?;
+        if let Some(t) = manifest.thumbnail.as_deref().and_then(|p| picture(repo, p)) {
+            return Ok(Some(t));
+        }
+        let files = werk_assets::member_files(repo, &id)?;
+        let packages = files.iter().filter(|p| matches!(ext(p).as_str(), "uasset" | "umap")).take(25);
+        if let Some(t) = packages.filter_map(|p| picture(repo, p)).next() {
+            return Ok(Some(t));
+        }
+        let images = files.iter().filter(|p| IMAGE_EXTS.contains(&ext(p).as_str())).take(5);
+        Ok(images.filter_map(|p| picture(repo, p)).next())
+    })
+    .await
+}

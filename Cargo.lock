@@ -5654,6 +5654,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "werk-accounts",
+ "werk-assets",
  "werk-git",
  "werk-project",
  "werk-settings",
@@ -5673,6 +5674,18 @@ dependencies = [
  "ureq",
  "uuid",
  "werk-git",
+]
+
+[[package]]
+name = "werk-assets"
+version = "0.1.4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "werk-git",
+ "werk-project",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+werk-assets = { path = "crates/werk-assets" }
 werk-git = { path = "crates/werk-git" }
 werk-accounts = { path = "crates/werk-accounts" }
 werk-project = { path = "crates/werk-project" }

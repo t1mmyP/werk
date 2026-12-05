@@ -3,6 +3,7 @@
 //! Every command runs on a blocking worker thread so that slow git operations
 //! (large status scans, network fetches) never freeze the window.
 
+mod assets;
 mod clone;
 mod editor;
 mod file_history;
@@ -977,6 +978,20 @@ pub fn run() {
             project_settings,
             save_project_settings,
             unreal::unreal_asset,
+            assets::assets_list,
+            assets::asset_detail,
+            assets::asset_preview_members,
+            assets::asset_create,
+            assets::asset_update,
+            assets::asset_delete,
+            assets::asset_publish,
+            assets::asset_sync,
+            assets::asset_restore,
+            assets::asset_test_state,
+            assets::asset_test_keep,
+            assets::asset_test_discard,
+            assets::asset_member_path,
+            assets::asset_thumbnail,
             touchdesigner::touchdesigner_file,
             home::project_readme,
             home::readme_image,
