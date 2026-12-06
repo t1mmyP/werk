@@ -13,6 +13,7 @@ mod pins;
 mod package;
 mod props;
 mod reader;
+mod scene;
 mod thumbnail;
 
 use serde::Serialize;
@@ -21,6 +22,7 @@ pub use diff::{compare, AssetDiff, Change, ChangeStatus, ObjectPropertyChanges, 
 pub use graph::{DiffLink, DiffNode, Graph, GraphDiff, Link, Node, NodeKind, Pin};
 pub use material::{MaterialParameter, ParameterKind};
 pub use package::Summary;
+pub use scene::{mesh_bounds, Actor, Bounds, Category, Component, Scene, Shape};
 pub use thumbnail::{ImageFormat, Thumbnail};
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +47,10 @@ pub struct Object {
     pub path: String,
     /// Class name without package, e.g. `K2Node_CallFunction`.
     pub class: String,
+    /// Full path of the class, e.g. `/Script/Engine.StaticMeshActor` or
+    /// `/Game/BP_Door.BP_Door_C` for a Blueprint class.
+    #[serde(skip)]
+    pub(crate) class_path: String,
     /// Tagged properties flattened to `(path, value)`, e.g.
     /// `("ScalarParameterValues[0].ParameterValue", "0.65")`.
     /// `None` when they could not be read.
@@ -142,6 +148,7 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
             Object {
                 path: res.path(i as i32 + 1),
                 class: res.name(e.class).unwrap_or("Class").to_string(),
+                class_path: res.path(e.class),
                 properties,
                 tree,
                 pins,

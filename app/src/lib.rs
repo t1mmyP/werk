@@ -979,6 +979,7 @@ pub fn run() {
             project_settings,
             save_project_settings,
             unreal::unreal_asset,
+            unreal::unreal_scene,
             assets::assets_list,
             assets::asset_detail,
             assets::asset_preview_members,

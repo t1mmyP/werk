@@ -431,6 +431,22 @@ fn engine_status(settings: &werk_settings::SettingsStore, root: &Path) -> CmdRes
     Ok(EngineStatus { engine: Some(engine.into()), state, matched, installations: installs })
 }
 
+/// Folder of the Unreal install that fits the project (`.../UE_5.7`), for reading
+/// engine content such as `/Engine/BasicShapes`. Falls back to any installed version,
+/// since engine content rarely changes between versions.
+pub(crate) fn unreal_engine_dir(settings: &werk_settings::SettingsStore, root: &Path) -> Option<PathBuf> {
+    let fitting = project_engine(root)
+        .filter(|e| e.kind == EngineKind::Unreal)
+        .and_then(|_| engine_status(settings, root).ok())
+        .and_then(|s| s.matched.or_else(|| s.installations.into_iter().next()));
+    let any = || {
+        let program = settings.program(EngineKind::Unreal, true).ok()?;
+        program.installations.into_iter().find(|i| Path::new(&i.path).exists())
+    };
+    let install = fitting.or_else(any)?;
+    Path::new(&install.path).ancestors().find(|d| d.join("Engine/Content").is_dir()).map(Path::to_path_buf)
+}
+
 /// TouchDesigner opens files saved by older builds, so any build at least as new
 /// as the project's will do. Prefers the default installation if it qualifies,
 /// else the closest newer build (least likely to change the file on save).
