@@ -11,13 +11,21 @@ use werk_git::{AssetSyncReport, Repo};
 
 use crate::{current_repo, err, open_with_auth, updater, AppState, CmdResult};
 
-/// Opens the current repository on a worker thread and runs `f` with it.
-async fn with_assets<T, F>(state: State<'_, AppState>, f: F) -> CmdResult<T>
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// Opens the repository at `repo` (asset windows are bound to one project),
+/// else the current one, on a worker thread and runs `f` with it.
+async fn with_assets<T, F>(state: State<'_, AppState>, repo: Option<String>, f: F) -> CmdResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&Repo) -> werk_assets::Result<T> + Send + 'static,
 {
-    let path = current_repo(&state)?;
+    let path = match repo {
+        Some(p) => std::path::PathBuf::from(p),
+        None => current_repo(&state)?,
+    };
     let store = state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _busy = updater::GitBusy::start();
@@ -29,84 +37,89 @@ where
 }
 
 #[tauri::command]
-pub async fn assets_list(state: State<'_, AppState>) -> CmdResult<AssetList> {
-    with_assets(state, werk_assets::list).await
+pub async fn assets_list(state: State<'_, AppState>, repo: Option<String>) -> CmdResult<AssetList> {
+    with_assets(state, repo, werk_assets::list).await
 }
 
 #[tauri::command]
-pub async fn asset_detail(state: State<'_, AppState>, id: String) -> CmdResult<AssetDetail> {
-    with_assets(state, move |r| werk_assets::detail(r, &id)).await
+pub async fn asset_detail(state: State<'_, AppState>, repo: Option<String>, id: String) -> CmdResult<AssetDetail> {
+    with_assets(state, repo, move |r| werk_assets::detail(r, &id)).await
 }
 
 /// Which files the member patterns cover (live preview while editing).
 #[tauri::command]
-pub async fn asset_preview_members(state: State<'_, AppState>, members: Vec<String>) -> CmdResult<MemberPreview> {
-    with_assets(state, move |r| werk_assets::preview_members(r, &members)).await
+pub async fn asset_preview_members(state: State<'_, AppState>, repo: Option<String>, members: Vec<String>) -> CmdResult<MemberPreview> {
+    with_assets(state, repo, move |r| werk_assets::preview_members(r, &members)).await
 }
 
 #[tauri::command]
-pub async fn asset_create(state: State<'_, AppState>, input: AssetInput) -> CmdResult<AssetSummary> {
-    with_assets(state, move |r| werk_assets::create(r, input)).await
+pub async fn asset_create(state: State<'_, AppState>, repo: Option<String>, input: AssetInput) -> CmdResult<AssetSummary> {
+    with_assets(state, repo, move |r| werk_assets::create(r, input)).await
 }
 
 #[tauri::command]
-pub async fn asset_update(state: State<'_, AppState>, id: String, input: AssetInput) -> CmdResult<AssetSummary> {
-    with_assets(state, move |r| werk_assets::update(r, &id, input)).await
+pub async fn asset_update(state: State<'_, AppState>, repo: Option<String>, id: String, input: AssetInput) -> CmdResult<AssetSummary> {
+    with_assets(state, repo, move |r| werk_assets::update(r, &id, input)).await
 }
 
 #[tauri::command]
-pub async fn asset_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    with_assets(state, move |r| werk_assets::delete(r, &id)).await
+pub async fn asset_delete(state: State<'_, AppState>, repo: Option<String>, id: String) -> CmdResult<()> {
+    with_assets(state, repo, move |r| werk_assets::delete(r, &id)).await
 }
 
 #[tauri::command]
 pub async fn asset_publish(
     state: State<'_, AppState>,
+    repo: Option<String>,
     id: String,
     note: String,
     commit_message: Option<String>,
     push: bool,
 ) -> CmdResult<PublishResult> {
-    with_assets(state, move |r| werk_assets::publish(r, &id, &note, commit_message.as_deref(), push)).await
+    with_assets(state, repo, move |r| werk_assets::publish(r, &id, &note, commit_message.as_deref(), push)).await
 }
 
 /// Fetches versions others published; with `push`, uploads local ones.
 #[tauri::command]
-pub async fn asset_sync(state: State<'_, AppState>, push: bool) -> CmdResult<AssetSyncReport> {
-    with_assets(state, move |r| werk_assets::sync(r, push)).await
+pub async fn asset_sync(state: State<'_, AppState>, repo: Option<String>, push: bool) -> CmdResult<AssetSyncReport> {
+    with_assets(state, repo, move |r| werk_assets::sync(r, push)).await
 }
 
 #[tauri::command]
 pub async fn asset_restore(
     state: State<'_, AppState>,
+    repo: Option<String>,
     id: String,
     number: u32,
     mode: RestoreMode,
     dirty: DirtyAction,
 ) -> CmdResult<RestoreResult> {
-    with_assets(state, move |r| werk_assets::restore(r, &id, number, mode, dirty)).await
+    with_assets(state, repo, move |r| werk_assets::restore(r, &id, number, mode, dirty)).await
 }
 
 /// The running test, if any (for the banner shown on every tab).
 #[tauri::command]
-pub async fn asset_test_state(state: State<'_, AppState>) -> CmdResult<Option<werk_assets::TestState>> {
-    with_assets(state, werk_assets::test_state).await
+pub async fn asset_test_state(state: State<'_, AppState>, repo: Option<String>) -> CmdResult<Option<werk_assets::TestState>> {
+    with_assets(state, repo, werk_assets::test_state).await
 }
 
 #[tauri::command]
-pub async fn asset_test_keep(state: State<'_, AppState>) -> CmdResult<()> {
-    with_assets(state, werk_assets::keep_test).await
+pub async fn asset_test_keep(state: State<'_, AppState>, repo: Option<String>) -> CmdResult<()> {
+    with_assets(state, repo, werk_assets::keep_test).await
 }
 
 #[tauri::command]
-pub async fn asset_test_discard(state: State<'_, AppState>) -> CmdResult<()> {
-    with_assets(state, werk_assets::discard_test).await
+pub async fn asset_test_discard(state: State<'_, AppState>, repo: Option<String>) -> CmdResult<()> {
+    with_assets(state, repo, werk_assets::discard_test).await
 }
 
 /// A picked file or folder as a member entry: repo-relative, folders as-is.
 #[tauri::command]
-pub async fn asset_member_path(state: State<'_, AppState>, path: String) -> CmdResult<Option<String>> {
-    let root = current_repo(&state)?;
+pub async fn asset_member_path(state: State<'_, AppState>, repo: Option<String>, path: String) -> CmdResult<Option<String>> {
+    let root = match repo {
+        Some(p) => std::path::PathBuf::from(p),
+        None => current_repo(&state)?,
+    };
     let root = std::fs::canonicalize(&root).unwrap_or(root);
     let picked = std::fs::canonicalize(&path).unwrap_or_else(|_| path.into());
     Ok(werk_project::relative_to(&root, &picked).filter(|p| p != "."))
@@ -144,8 +157,8 @@ fn picture(repo: &Repo, path: &str) -> Option<String> {
 /// The asset's picture as a data URL: the manifest's `thumbnail`, else the
 /// first Unreal package with an editor thumbnail, else the first image.
 #[tauri::command]
-pub async fn asset_thumbnail(state: State<'_, AppState>, id: String) -> CmdResult<Option<String>> {
-    with_assets(state, move |repo| {
+pub async fn asset_thumbnail(state: State<'_, AppState>, repo: Option<String>, id: String) -> CmdResult<Option<String>> {
+    with_assets(state, repo, move |repo| {
         let manifest = werk_assets::manifest_of(repo, &id)?;
         if let Some(t) = manifest.thumbnail.as_deref().and_then(|p| picture(repo, p)) {
             return Ok(Some(t));
@@ -159,4 +172,47 @@ pub async fn asset_thumbnail(state: State<'_, AppState>, id: String) -> CmdResul
         Ok(images.filter_map(|p| picture(repo, p)).next())
     })
     .await
+}
+
+#[derive(serde::Serialize)]
+struct WindowTarget<'a> {
+    repo: &'a str,
+    id: &'a str,
+}
+
+/// Opens (or focuses) the window of asset `id` in the current project.
+#[tauri::command]
+pub async fn open_asset_window(app: AppHandle, state: State<'_, AppState>, id: String, name: String) -> CmdResult<()> {
+    let repo = current_repo(&state)?;
+    let repo = repo.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+    // One window per asset; labels allow only a few characters, so hash the target.
+    let mut h = DefaultHasher::new();
+    (&repo, &id).hash(&mut h);
+    let label = format!("asset-{:016x}", h.finish());
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.unminimize();
+        w.show().map_err(err)?;
+        w.set_focus().map_err(err)?;
+        return Ok(());
+    }
+    let fragment = serde_json::to_string(&WindowTarget { repo: &repo, id: &id }).map_err(err)?;
+    let mut builder = WebviewWindowBuilder::new(
+        &app,
+        &label,
+        WebviewUrl::App(format!("asset.html#{}", crate::clone::urlencoding(&fragment)).into()),
+    )
+    .title(format!("{name} – Asset"))
+    .inner_size(980.0, 760.0)
+    .min_inner_size(620.0, 440.0);
+    // Own title bar (like the other windows); macOS keeps its traffic lights.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.decorations(false);
+    }
+    builder.build().map_err(err)?;
+    Ok(())
 }

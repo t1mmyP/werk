@@ -751,7 +751,7 @@
             onError={showError}
           />
         {:else if tab === "assets"}
-          <AssetsView {info} reload={assetReload} onChanged={refresh} onOpenCommit={revealCommit} />
+          <AssetsView {info} reload={assetReload} onChanged={refresh} />
         {:else if tab === "pulls"}
           <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else if tab === "releases"}

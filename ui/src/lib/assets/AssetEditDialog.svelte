@@ -9,12 +9,15 @@
   // belong to it (paths, folders or glob patterns, one per line).
   let {
     asset = null,
+    defaultKind,
     kinds,
     projectPath,
     onSaved,
     onClose,
   }: {
     asset?: AssetSummary | null;
+    /** Type a new asset starts with (the table page it was created from). */
+    defaultKind?: string;
     kinds: string[];
     projectPath: string;
     onSaved: (a: AssetSummary) => void;
@@ -24,7 +27,8 @@
   // svelte-ignore state_referenced_locally
   const start = asset;
   let name = $state(start?.name ?? "");
-  let kind = $state(start?.kind ?? "character");
+  // svelte-ignore state_referenced_locally
+  let kind = $state(start?.kind ?? defaultKind ?? "character");
   let description = $state(start?.description ?? "");
   let members = $state((start?.members ?? []).join("\n"));
   let thumbnail = $state(start?.thumbnail ?? "");

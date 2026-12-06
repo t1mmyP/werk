@@ -13,13 +13,14 @@ export default defineConfig({
     outDir: "../dist",
     emptyOutDir: true,
     target: "es2022",
-    // Main window + the separate settings, clone and file history windows.
+    // Main window + the separate settings, clone, file history and asset windows.
     rollupOptions: {
       input: {
         main: page("index.html"),
         settings: page("settings.html"),
         clone: page("clone.html"),
         history: page("history.html"),
+        asset: page("asset.html"),
       },
     },
   },

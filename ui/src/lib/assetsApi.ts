@@ -89,24 +89,33 @@ export interface AssetSyncReport {
 export type RestoreMode = "test" | "overwrite";
 export type DirtyAction = "abort" | "stash" | "discard";
 
+/** Asset windows are bound to one project and send its path with every command. */
+let boundRepo: string | null = null;
+export function bindAssetsRepo(path: string | null) {
+  boundRepo = path;
+}
+const call = <T>(cmd: string, args: Record<string, unknown> = {}) => invoke<T>(cmd, { ...args, repo: boundRepo });
+
 export const assetsApi = {
-  list: () => invoke<AssetList>("assets_list"),
-  detail: (id: string) => invoke<AssetDetail>("asset_detail", { id }),
-  previewMembers: (members: string[]) => invoke<MemberPreview>("asset_preview_members", { members }),
-  create: (input: AssetInput) => invoke<AssetSummary>("asset_create", { input }),
-  update: (id: string, input: AssetInput) => invoke<AssetSummary>("asset_update", { id, input }),
-  remove: (id: string) => invoke<void>("asset_delete", { id }),
+  list: () => call<AssetList>("assets_list"),
+  detail: (id: string) => call<AssetDetail>("asset_detail", { id }),
+  previewMembers: (members: string[]) => call<MemberPreview>("asset_preview_members", { members }),
+  create: (input: AssetInput) => call<AssetSummary>("asset_create", { input }),
+  update: (id: string, input: AssetInput) => call<AssetSummary>("asset_update", { id, input }),
+  remove: (id: string) => call<void>("asset_delete", { id }),
   publish: (id: string, note: string, commitMessage: string | null, push: boolean) =>
-    invoke<{ version: AssetVersion; pushError: string | null }>("asset_publish", { id, note, commitMessage, push }),
-  sync: (push: boolean) => invoke<AssetSyncReport>("asset_sync", { push }),
+    call<{ version: AssetVersion; pushError: string | null }>("asset_publish", { id, note, commitMessage, push }),
+  sync: (push: boolean) => call<AssetSyncReport>("asset_sync", { push }),
   restore: (id: string, number: number, mode: RestoreMode, dirty: DirtyAction) =>
-    invoke<{ changed: number; stashed: boolean }>("asset_restore", { id, number, mode, dirty }),
-  testState: () => invoke<AssetTestState | null>("asset_test_state"),
-  keepTest: () => invoke<void>("asset_test_keep"),
-  discardTest: () => invoke<void>("asset_test_discard"),
+    call<{ changed: number; stashed: boolean }>("asset_restore", { id, number, mode, dirty }),
+  testState: () => call<AssetTestState | null>("asset_test_state"),
+  keepTest: () => call<void>("asset_test_keep"),
+  discardTest: () => call<void>("asset_test_discard"),
   /** A picked file or folder as a repo-relative member entry (null: outside the project). */
-  memberPath: (path: string) => invoke<string | null>("asset_member_path", { path }),
-  thumbnail: (id: string) => invoke<string | null>("asset_thumbnail", { id }),
+  memberPath: (path: string) => call<string | null>("asset_member_path", { path }),
+  thumbnail: (id: string) => call<string | null>("asset_thumbnail", { id }),
+  /** Opens (or focuses) the asset's own window. */
+  openWindow: (id: string, name: string) => invoke<void>("open_asset_window", { id, name }),
 };
 
 export const KIND_LABELS: Record<string, string> = {

@@ -992,6 +992,7 @@ pub fn run() {
             assets::asset_test_discard,
             assets::asset_member_path,
             assets::asset_thumbnail,
+            assets::open_asset_window,
             touchdesigner::touchdesigner_file,
             home::project_readme,
             home::readme_image,
