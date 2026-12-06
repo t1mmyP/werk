@@ -642,7 +642,7 @@ export const api = {
     invoke<ArrayBuffer>("commit_file_bytes", { id, path, repo: boundRepo }),
   /** A working-copy file as of the last commit, the index (staged) or on disk. */
   workingFileBytes: (path: string, source: "head" | "index" | "workdir") =>
-    invoke<ArrayBuffer>("working_file_bytes", { path, source }),
+    invoke<ArrayBuffer>("working_file_bytes", { path, source, repo: boundRepo }),
   /** Reads up to two versions of an Unreal asset; a null side did not exist. */
   unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
     invoke<AssetCompare>("unreal_asset", { before, after, repo: boundRepo }),

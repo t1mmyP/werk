@@ -13,6 +13,10 @@
 //! Only one test runs at a time; its state lives in `.git/werk/asset-test.json`
 //! so it survives restarting the app.
 
+mod deps;
+
+pub use deps::{dependencies, DepKind, DepLink, DepNode, Dependencies};
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -244,21 +248,24 @@ pub fn detail(repo: &Repo, id: &str) -> Result<AssetDetail> {
     let versions = repo.asset_versions(id)?;
     let status = repo.status()?;
     let commits = repo.member_commits(&members, 100)?;
-    let files = preview(repo, &members)?;
+    let files = preview(repo, &members, DETAIL_LIMIT)?;
     Ok(AssetDetail { asset: summarize(repo, entry, versions.clone(), &status)?, versions, commits, files })
 }
 
+/// Files listed while editing the member patterns.
 const PREVIEW_LIMIT: usize = 300;
+/// Files listed in an asset's window.
+const DETAIL_LIMIT: usize = 5000;
 
-fn preview(repo: &Repo, members: &MemberSet) -> Result<MemberPreview> {
+fn preview(repo: &Repo, members: &MemberSet, limit: usize) -> Result<MemberPreview> {
     let paths = repo.member_paths_working(members)?;
-    Ok(MemberPreview { count: paths.len(), paths: paths.into_keys().take(PREVIEW_LIMIT).collect() })
+    Ok(MemberPreview { count: paths.len(), paths: paths.into_keys().take(limit).collect() })
 }
 
 /// Which files `members` would cover in the working copy (while editing).
 pub fn preview_members(repo: &Repo, members: &[String]) -> Result<MemberPreview> {
     let members = check_members(members)?;
-    preview(repo, &MemberSet::new(&members))
+    preview(repo, &MemberSet::new(&members), PREVIEW_LIMIT)
 }
 
 /// The asset's manifest as it was in commit `rev` (it may have been renamed

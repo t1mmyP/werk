@@ -3,7 +3,7 @@
   import { ask } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
-  import { errorText, relativeTime } from "../lib/api";
+  import { bindRepo, errorText, relativeTime } from "../lib/api";
   import {
     assetsApi,
     bindAssetsRepo,
@@ -15,6 +15,11 @@
     type RestoreMode,
   } from "../lib/assetsApi";
   import AssetEditDialog from "../lib/assets/AssetEditDialog.svelte";
+  import AssetFiles from "../lib/assets/AssetFiles.svelte";
+  import DependencyGraph from "../lib/assets/DependencyGraph.svelte";
+  import { forgetPictures } from "../lib/assets/files";
+  import { loadPublisherContext } from "../lib/assets/publisher.svelte";
+  import PublisherBadge from "../lib/assets/PublisherBadge.svelte";
   import PublishDialog from "../lib/assets/PublishDialog.svelte";
   import RestoreDialog from "../lib/assets/RestoreDialog.svelte";
   import TestBanner from "../lib/assets/TestBanner.svelte";
@@ -32,6 +37,8 @@
     }
   })();
   bindAssetsRepo(target.repo || null);
+  // Previews (Unreal, TouchDesigner, file bytes) read from the same project.
+  bindRepo(target.repo || null);
   const projectName = target.repo.split(/[\\/]/).filter(Boolean).pop() ?? "";
 
   let detail = $state<AssetDetail | null>(null);
@@ -40,7 +47,12 @@
   let kinds = $state<string[]>([]);
   let hasRemote = $state(false);
   let thumb = $state<string | null>(null);
-  let showFiles = $state(false);
+  let tab = $state<"versions" | "files" | "deps">("versions");
+  let fileMode = $state<"grid" | "list" | "preview">("grid");
+  let fileFocus = $state<string | null>(null);
+  /** Bumped on every reload so previews and the graph read the files again. */
+  let reloadKey = $state(0);
+  let lastState = "";
   let message = $state<{ text: string; tone: "ok" | "warn" } | null>(null);
 
   let editing = $state(false);
@@ -57,6 +69,11 @@
       hasRemote = list.hasRemote;
       error = null;
       document.title = `${d.asset.name} – Asset`;
+      const state = JSON.stringify([d.asset.dirty, d.asset.members, d.asset.latest?.commit, d.commits[0]?.id, d.files.count]);
+      if (state !== lastState) {
+        lastState = state;
+        reloadKey++;
+      }
     } catch (e) {
       error = errorText(e);
     }
@@ -69,8 +86,12 @@
   onMount(() => {
     load();
     loadThumb();
+    loadPublisherContext();
     // Changes made in the main window (commits, other tests) show up on focus.
-    const onFocus = () => load();
+    const onFocus = () => {
+      forgetPictures();
+      load();
+    };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   });
@@ -94,6 +115,28 @@
     } catch (e) {
       message = { text: errorText(e), tone: "warn" };
     }
+  }
+
+  /** Adds files (e.g. loose dependencies) to the asset's members. */
+  async function addFiles(paths: string[]) {
+    if (!detail) return;
+    const a = detail.asset;
+    try {
+      await assetsApi.update(a.id, {
+        name: a.name,
+        kind: a.kind,
+        description: a.description,
+        members: [...a.members, ...paths.filter((p) => !a.members.includes(p))],
+        thumbnail: a.thumbnail,
+      });
+      done(paths.length === 1 ? `Added ${paths[0].split("/").pop()} to ${a.name}.` : `Added ${paths.length} files to ${a.name}.`);
+    } catch (e) {
+      message = { text: errorText(e), tone: "warn" };
+    }
+  }
+
+  function openAsset(id: string, name: string) {
+    assetsApi.openWindow(id, name).catch((e) => (message = { text: errorText(e), tone: "warn" }));
   }
 
   /** Version labels per commit id, for the work history. */
@@ -141,13 +184,19 @@
           <span class="chip">{kindLabel(a.kind)}</span>
           <span>{a.versionCount} {a.versionCount === 1 ? "version" : "versions"}</span>
           <span>·</span>
-          <button class="link" onclick={() => (showFiles = !showFiles)}>
+          <button class="link" onclick={() => (tab = "files")}>
             {detail.files.count.toLocaleString()} {detail.files.count === 1 ? "file" : "files"}
           </button>
         </div>
         {#if a.description}<p class="desc">{a.description}</p>{/if}
       </div>
       <div class="actions">
+        <button
+          title="Look at the asset's files"
+          onclick={() => {
+            tab = "files";
+            fileMode = "preview";
+          }}><Icon name="appWindow" size={14} /> Preview</button>
         <button title="Edit asset" onclick={() => (editing = true)}><Icon name="edit" size={14} /> Edit</button>
         <button class="tiny" title="Remove asset" onclick={removeAsset}><Icon name="trash" size={14} /></button>
         <button
@@ -160,22 +209,6 @@
         </button>
       </div>
     </header>
-
-    {#if showFiles}
-      <div class="files">
-        <div class="patterns">
-          {#each a.members as m (m)}<code>{m}</code>{/each}
-        </div>
-        <ul>
-          {#each detail.files.paths as p (p)}
-            <li class:dirty={a.dirty.includes(p)} title={p}>{p}</li>
-          {/each}
-          {#if detail.files.count > detail.files.paths.length}
-            <li class="dim">… and {(detail.files.count - detail.files.paths.length).toLocaleString()} more</li>
-          {/if}
-        </ul>
-      </div>
-    {/if}
 
     {#if test?.assetId !== a.id && (a.dirty.length || a.changedSinceLatest)}
       <p class="hint">
@@ -190,6 +223,33 @@
       </p>
     {/if}
 
+    <div class="tabs" role="tablist">
+      <button role="tab" class:active={tab === "versions"} aria-selected={tab === "versions"} onclick={() => (tab = "versions")}>
+        <Icon name="tag" size={13} /> Versions <span class="count">{detail.versions.length}</span>
+      </button>
+      <button role="tab" class:active={tab === "files"} aria-selected={tab === "files"} onclick={() => (tab = "files")}>
+        <Icon name="file" size={13} /> Files <span class="count">{detail.files.count.toLocaleString()}</span>
+      </button>
+      <button role="tab" class:active={tab === "deps"} aria-selected={tab === "deps"} onclick={() => (tab = "deps")}>
+        <Icon name="tree" size={13} /> Dependencies
+      </button>
+    </div>
+
+    {#if tab === "files"}
+      <AssetFiles paths={detail.files.paths} count={detail.files.count} dirty={a.dirty} bind:mode={fileMode} bind:focus={fileFocus} {reloadKey} />
+    {:else if tab === "deps"}
+      <DependencyGraph
+        assetId={a.id}
+        name={a.name}
+        kind={a.kind}
+        latest={a.latest?.label ?? null}
+        {thumb}
+        fileCount={detail.files.count}
+        {reloadKey}
+        onAddFiles={addFiles}
+        onOpenAsset={openAsset}
+      />
+    {:else}
     <h2>Versions</h2>
     {#if detail.versions.length === 0}
       <p class="dim">No version yet. Publish one to be able to come back to this state.</p>
@@ -205,6 +265,7 @@
                 {#if test?.assetId === a.id && test.number === v.number}<span class="chip testing">testing</span>{/if}
               </span>
               <span class="sub">
+                <PublisherBadge name={v.author} email={v.email} size={16} detail={false} />
                 {v.author} · {relativeTime(v.time)} · <span class="mono">{v.shortCommit}</span>
                 {#if v.assetName && v.assetName !== a.name}· was “{v.assetName}”{/if}
                 {#if v.published === false}
@@ -248,6 +309,7 @@
         {/each}
       </ul>
     {/if}
+    {/if}
   {/if}
 </div>
 
@@ -255,7 +317,6 @@
   <AssetEditDialog
     asset={detail.asset}
     {kinds}
-    projectPath={target.repo}
     onClose={() => (editing = false)}
     onSaved={(a) => {
       editing = false;
@@ -489,43 +550,49 @@
     align-items: center;
     gap: 5px;
   }
-  .files {
-    margin-top: 14px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-2);
-    padding: 10px 12px;
-  }
-  .patterns {
+  .tabs {
     display: flex;
+    gap: 2px;
+    margin: 20px 0 14px;
+    border-bottom: 1px solid var(--border);
+    flex: none;
+  }
+  .tabs button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
     gap: 6px;
-    flex-wrap: wrap;
-    margin-bottom: 8px;
+    padding: 8px 12px;
+    border: none;
+    border-radius: 0;
+    background: none;
+    color: var(--text-dim);
+    font-weight: 600;
   }
-  .patterns code {
-    font-family: var(--mono);
+  .tabs button:hover,
+  .tabs button.active {
+    color: var(--text);
+  }
+  .tabs button.active::after {
+    content: "";
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent);
+  }
+  .count {
+    min-width: 18px;
+    padding: 0 6px;
+    border-radius: 9px;
     font-size: 11px;
-    padding: 1px 6px;
-    border-radius: 4px;
+    line-height: 17px;
+    text-align: center;
     background: var(--bg-3);
-  }
-  .files ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    max-height: 220px;
-    overflow: auto;
-    font-family: var(--mono);
-    font-size: 11px;
-  }
-  .files li {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 1.6;
-  }
-  .files li.dirty {
-    color: var(--modified);
+    border: 1px solid var(--border);
+    font-weight: normal;
   }
   .hint {
     display: flex;
@@ -581,6 +648,12 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
+  }
+  .vmeta .sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
   }
   .note-text {
     display: flex;

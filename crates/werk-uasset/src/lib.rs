@@ -228,6 +228,36 @@ fn main_export(exports: &[objects::Export]) -> Option<usize> {
     })
 }
 
+/// The packages a package depends on, read from its header only (much cheaper
+/// than [`read`], which also reads every object's properties).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageReferences {
+    /// Hard references from the import table (`/Game/…`, `/Script/Engine`, …), sorted.
+    pub hard: Vec<String>,
+    /// Soft references (`TSoftObjectPtr`, level references), as package names, sorted.
+    pub soft: Vec<String>,
+}
+
+pub fn references(data: &[u8]) -> Result<PackageReferences> {
+    let summary = Summary::read(data)?;
+    let names = objects::Names::read(data, &summary)?;
+    let imports = objects::read_imports(data, &summary, &names)?;
+    let mut hard: Vec<String> =
+        imports.iter().filter(|i| i.outer == 0 && i.class_name == "Package").map(|i| i.name.clone()).collect();
+    hard.sort();
+    hard.dedup();
+    let mut soft: Vec<String> = props::read_soft_paths(data, &summary, &names)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.split(['.', ':']).next().unwrap_or_default().to_string())
+        .filter(|p| p.starts_with('/') && !hard.contains(p))
+        .collect();
+    soft.sort();
+    soft.dedup();
+    Ok(PackageReferences { hard, soft })
+}
+
 /// Debugging aid: names, and every export with its class and raw serialized bytes.
 #[doc(hidden)]
 pub fn debug_exports(data: &[u8]) -> Result<(Vec<String>, Vec<(String, String, Vec<u8>)>)> {

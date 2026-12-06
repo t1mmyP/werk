@@ -86,6 +86,47 @@ export interface AssetSyncReport {
   renumbered: [string, number, number][];
 }
 
+export type DepKind = "asset" | "file" | "missing" | "external";
+
+/** File `from` uses `to` (a path, or a package name when it is not a project file). */
+export interface DepLink {
+  from: string;
+  to: string;
+  soft: boolean;
+}
+
+export interface DepNode {
+  kind: DepKind;
+  /** Asset id, file path or package name. */
+  id: string;
+  name: string;
+  assetKind: string | null;
+  latest: string | null;
+  /** Listed in the manifest's includes. */
+  included: boolean;
+  links: DepLink[];
+}
+
+export interface Dependencies {
+  uses: DepNode[];
+  usedBy: DepNode[];
+  /** References between the asset's own files. */
+  internal: DepLink[];
+  scanned: number;
+  failed: [string, string][];
+  truncated: boolean;
+  /** An Unreal project was found. */
+  unreal: boolean;
+}
+
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  ignored: boolean;
+}
+
 export type RestoreMode = "test" | "overwrite";
 export type DirtyAction = "abort" | "stash" | "discard";
 
@@ -114,8 +155,14 @@ export const assetsApi = {
   /** A picked file or folder as a repo-relative member entry (null: outside the project). */
   memberPath: (path: string) => call<string | null>("asset_member_path", { path }),
   thumbnail: (id: string) => call<string | null>("asset_thumbnail", { id }),
+  dependencies: (id: string) => call<Dependencies>("asset_dependencies", { id }),
+  /** One folder of the working copy ("" = project root). */
+  browseDir: (dir: string) => call<BrowseEntry[]>("asset_browse_dir", { dir }),
+  /** A file's picture (image or Unreal thumbnail) as a data URL. */
+  filePicture: (path: string) => call<string | null>("asset_file_picture", { path }),
+  remoteHost: () => call<string | null>("asset_remote_host"),
   /** Opens (or focuses) the asset's own window. */
-  openWindow: (id: string, name: string) => invoke<void>("open_asset_window", { id, name }),
+  openWindow: (id: string, name: string) => call<void>("open_asset_window", { id, name }),
 };
 
 export const KIND_LABELS: Record<string, string> = {

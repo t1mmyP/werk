@@ -4,7 +4,7 @@
 use base64::Engine as _;
 use tauri::State;
 use werk_assets::{
-    AssetDetail, AssetInput, AssetList, AssetSummary, DirtyAction, MemberPreview, PublishResult, RestoreMode,
+    AssetDetail, Dependencies, AssetInput, AssetList, AssetSummary, DirtyAction, MemberPreview, PublishResult, RestoreMode,
     RestoreResult,
 };
 use werk_git::{AssetSyncReport, Repo};
@@ -125,6 +125,68 @@ pub async fn asset_member_path(state: State<'_, AppState>, repo: Option<String>,
     Ok(werk_project::relative_to(&root, &picked).filter(|p| p != "."))
 }
 
+/// What asset `id` uses and which other assets use it (read from the files).
+#[tauri::command]
+pub async fn asset_dependencies(state: State<'_, AppState>, repo: Option<String>, id: String) -> CmdResult<Dependencies> {
+    with_assets(state, repo, move |r| werk_assets::dependencies(r, &id)).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseEntry {
+    name: String,
+    /// Repo-relative, with forward slashes.
+    path: String,
+    dir: bool,
+    size: u64,
+    /// Matched by .gitignore (build output, caches, ...).
+    ignored: bool,
+}
+
+/// One folder of the working copy for the asset file picker: folders first,
+/// then files, each sorted by name. `.git` and `.werk` are left out.
+#[tauri::command]
+pub async fn asset_browse_dir(state: State<'_, AppState>, repo: Option<String>, dir: String) -> CmdResult<Vec<BrowseEntry>> {
+    with_assets(state, repo, move |repo| {
+        let dir = dir.trim_matches('/').to_string();
+        if dir.split('/').any(|s| s == "..") {
+            return Err(werk_assets::Error::Other(format!("invalid folder: {dir}")));
+        }
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(repo.workdir().join(&dir))?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // The asset manifests themselves never belong to an asset.
+            if name == ".git" || (dir.is_empty() && name == ".werk") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            let path = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+            let ignored = repo.git2().is_path_ignored(&path).unwrap_or(false);
+            out.push(BrowseEntry { name, path, dir: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() }, ignored });
+        }
+        out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        Ok(out)
+    })
+    .await
+}
+
+/// The picture of one file (image, or an Unreal package's editor thumbnail) as a data URL.
+#[tauri::command]
+pub async fn asset_file_picture(state: State<'_, AppState>, repo: Option<String>, path: String) -> CmdResult<Option<String>> {
+    with_assets(state, repo, move |repo| Ok(picture(repo, &path))).await
+}
+
+/// The host of the project's main remote (`github.com`, ...), for the publisher's account icon.
+#[tauri::command]
+pub async fn asset_remote_host(state: State<'_, AppState>, repo: Option<String>) -> CmdResult<Option<String>> {
+    with_assets(state, repo, |repo| {
+        let remotes = repo.remotes_info()?;
+        let main = remotes.iter().find(|r| r.name == "origin").or(remotes.first());
+        Ok(main.and_then(|r| werk_accounts::host_of_url(&r.url)))
+    })
+    .await
+}
+
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 
 fn ext(path: &str) -> String {
@@ -180,10 +242,19 @@ struct WindowTarget<'a> {
     id: &'a str,
 }
 
-/// Opens (or focuses) the window of asset `id` in the current project.
+/// Opens (or focuses) the window of asset `id` in project `repo` (default: the current one).
 #[tauri::command]
-pub async fn open_asset_window(app: AppHandle, state: State<'_, AppState>, id: String, name: String) -> CmdResult<()> {
-    let repo = current_repo(&state)?;
+pub async fn open_asset_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: Option<String>,
+    id: String,
+    name: String,
+) -> CmdResult<()> {
+    let repo = match repo {
+        Some(p) => std::path::PathBuf::from(p),
+        None => current_repo(&state)?,
+    };
     let repo = repo.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
     // One window per asset; labels allow only a few characters, so hash the target.
     let mut h = DefaultHasher::new();

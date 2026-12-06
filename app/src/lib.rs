@@ -369,8 +369,9 @@ async fn working_file_bytes(
     state: State<'_, AppState>,
     path: String,
     source: String,
+    repo: Option<String>,
 ) -> CmdResult<tauri::ipc::Response> {
-    let bytes = with_repo(state, move |r| r.working_file_bytes(&path, &source)).await?;
+    let bytes = with_repo_at(state, repo, move |r| r.working_file_bytes(&path, &source)).await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -981,6 +982,10 @@ pub fn run() {
             assets::assets_list,
             assets::asset_detail,
             assets::asset_preview_members,
+            assets::asset_dependencies,
+            assets::asset_browse_dir,
+            assets::asset_file_picture,
+            assets::asset_remote_host,
             assets::asset_create,
             assets::asset_update,
             assets::asset_delete,

@@ -3,6 +3,8 @@
   import { assetsApi, kindLabel, type AssetList, type AssetSummary } from "../assetsApi";
   import Icon from "../Icon.svelte";
   import AssetEditDialog from "./AssetEditDialog.svelte";
+  import PublisherBadge from "./PublisherBadge.svelte";
+  import { loadPublisherContext } from "./publisher.svelte";
 
   // All assets of the project as a table, one page per category (character,
   // prop, …). Opening an asset shows it in its own window.
@@ -30,7 +32,7 @@
   let syncing = $state(false);
   let message = $state<{ text: string; tone: "ok" | "warn" } | null>(null);
   let creating = $state(false);
-  let sort = $state<{ key: "name" | "kind" | "version" | "updated"; desc: boolean }>({ key: "name", desc: false });
+  let sort = $state<{ key: "name" | "kind" | "version" | "updated" | "publisher"; desc: boolean }>({ key: "name", desc: false });
 
   const test = $derived(list?.test ?? null);
 
@@ -63,6 +65,8 @@
           return a.latest?.number ?? 0;
         case "updated":
           return a.latest?.time ?? 0;
+        case "publisher":
+          return a.latest?.author.toLowerCase() ?? "";
       }
     };
     return shown.sort((a, b) => {
@@ -81,6 +85,7 @@
       list = null;
       selected = null;
       thumbs = {};
+      loadPublisherContext();
       page = ALL;
       loading = true;
       load().then(() => backgroundSync());
@@ -224,6 +229,7 @@
               {#if page === ALL}{@render head("kind", "Type")}{/if}
               {@render head("version", "Version")}
               <th>Status</th>
+              {@render head("publisher", "Published by")}
               {@render head("updated", "Last published")}
               <th class="act"></th>
             </tr>
@@ -252,8 +258,11 @@
                   {#if a.versionCount > 1}<span class="dim"> / {a.versionCount}</span>{/if}
                 </td>
                 <td><span class="st {s.tone}">{s.label}</span></td>
+                <td class="publisher">
+                  {#if a.latest}<PublisherBadge name={a.latest.author} email={a.latest.email} />{:else}<span class="dim">–</span>{/if}
+                </td>
                 <td class="dim">
-                  {#if a.latest}{relativeTime(a.latest.time)} · {a.latest.author}{:else}–{/if}
+                  {#if a.latest}<span title={new Date(a.latest.time * 1000).toLocaleString()}>{relativeTime(a.latest.time)}</span>{:else}–{/if}
                 </td>
                 <td class="act">
                   <button class="open" title="Open {a.name} in its own window" onclick={(e) => (e.stopPropagation(), open(a))}>
@@ -263,7 +272,7 @@
               </tr>
             {:else}
               <tr class="none">
-                <td colspan="7">
+                <td colspan="8">
                   {search.trim() ? "No asset matches the filter." : `No ${page === ALL ? "" : kindLabel(page).toLowerCase() + " "}assets yet.`}
                 </td>
               </tr>
@@ -278,7 +287,7 @@
   {/if}
 </div>
 
-{#snippet head(key: "name" | "kind" | "version" | "updated", label: string)}
+{#snippet head(key: typeof sort.key, label: string)}
   <th>
     <button class="sort" class:on={sort.key === key} onclick={() => sortBy(key)}>
       {label}
@@ -291,13 +300,13 @@
   <AssetEditDialog
     kinds={list.kinds}
     defaultKind={page === ALL ? undefined : page}
-    projectPath={info.path}
     onClose={() => (creating = false)}
     onSaved={(a) => {
       creating = false;
       selected = a.id;
-      message = { text: `Created ${a.name}. Open it to publish v001.`, tone: "ok" };
+      message = { text: `Created ${a.name}.`, tone: "ok" };
       onChanged();
+      open(a);
     }}
   />
 {/if}
@@ -554,8 +563,11 @@
     height: 100%;
     object-fit: cover;
   }
+  td.publisher {
+    max-width: 200px;
+  }
   td.name {
-    width: 40%;
+    width: 36%;
     max-width: 0;
   }
   .name .n {
