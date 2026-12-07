@@ -22,7 +22,7 @@
   const pending = asset.dirty.length + (asset.manifestDirty ? 1 : 0);
   let note = $state("");
   // svelte-ignore state_referenced_locally
-  let commitMessage = $state(`Update ${asset.name}`);
+  let commitMessage = $state(`Update ${asset.name} to ${label}`);
   // svelte-ignore state_referenced_locally
   let push = $state(hasRemote);
   let busy = $state(false);
