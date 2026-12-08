@@ -454,7 +454,7 @@
     <button class="repo" class:open={menuOpen} aria-haspopup="menu" aria-expanded={menuOpen} onclick={toggleMenu}>
       <ProjectIcon src={projectIcon} name={displayName || info.name} colorKey={info.path} size={32} />
       <div class="repo-text">
-        <div class="name">{displayName || info.name}</div>
+        <div class="name" title={displayName || info.name}>{displayName || info.name}</div>
         <div class="dim small path" title={info.path}>{info.path}</div>
       </div>
       <span class="caret"><Icon name="chevron" size={14} /></span>
@@ -784,6 +784,9 @@
   .name {
     font-weight: 700;
     font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .small {
     font-size: 11px;
