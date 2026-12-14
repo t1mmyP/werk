@@ -96,6 +96,10 @@ pub struct ProjectSettings {
     /// Shown in the "Archived" section of the start screen, below active projects.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    /// Name of the user's own group, a filter on the start screen (next to the
+    /// group the project gets from its host, e.g. its GitLab group).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// Global werk. settings that are not tied to an account or project.
