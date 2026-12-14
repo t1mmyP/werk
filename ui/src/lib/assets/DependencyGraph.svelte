@@ -6,9 +6,9 @@
   import FileThumb from "./FileThumb.svelte";
   import { baseName, cachedPicture, dirName } from "./files";
 
-  // The asset in the middle, the assets that use it on the left, what it uses
-  // on the right: other assets, loose files (in no asset), missing files and
-  // engine packages. Lines are drawn between them; selecting a node lists the
+  // The asset in the middle, what it uses on the left (other assets, loose
+  // files in no asset, missing files and engine packages), the assets that use
+  // it on the right. Lines are drawn between them; selecting a node lists the
   // file-to-file references behind its line.
   let {
     assetId,
@@ -69,8 +69,8 @@
   const FILE_LIMIT = 10;
   const nodeKey = (side: "uses" | "usedBy", n: { kind: DepKind; id: string }) => `${side}:${n.kind}:${n.id}`;
 
-  /** The right column, grouped; engine packages share one node. */
-  const right = $derived.by(() => {
+  /** The left column (what this asset uses), grouped; engine packages share one node. */
+  const left = $derived.by(() => {
     const uses = deps?.uses ?? [];
     const limited = (title: string, hint: string, nodes: DepNode[]) => ({
       title,
@@ -112,7 +112,7 @@
     if (!selected || !deps) return null;
     if (selected === "main") return null;
     for (const n of deps.usedBy) if (nodeKey("usedBy", n) === selected) return { side: "usedBy" as const, node: n };
-    for (const g of right) for (const n of g.nodes) if (nodeKey("uses", n) === selected) return { side: "uses" as const, node: n };
+    for (const g of left) for (const n of g.nodes) if (nodeKey("uses", n) === selected) return { side: "uses" as const, node: n };
     return null;
   });
 
@@ -134,17 +134,20 @@
     for (const el of canvas.querySelectorAll<HTMLElement>("[data-node]")) {
       const key = el.dataset.node!;
       const r = el.getBoundingClientRect();
-      const left = key.startsWith("usedBy:");
-      const node = left ? deps?.usedBy.find((n) => nodeKey("usedBy", n) === key) : right.flatMap((g) => g.nodes).find((n) => nodeKey("uses", n) === key);
+      const uses = key.startsWith("uses:");
+      const node = uses ? left.flatMap((g) => g.nodes).find((n) => nodeKey("uses", n) === key) : deps?.usedBy.find((n) => nodeKey("usedBy", n) === key);
       if (!node) continue;
-      const y1 = r.top + r.height / 2 - box.top;
-      const y2 = m.top + m.height / 2 - box.top;
-      const [x1, x2] = left ? [r.right - box.left, m.left - box.left] : [m.right - box.left, r.left - box.left];
-      const [ya, yb] = left ? [y1, y2] : [y2, y1];
-      const dx = Math.max(30, (x2 - x1) * 0.5);
+      const ny = r.top + r.height / 2 - box.top;
+      const my = m.top + m.height / 2 - box.top;
+      // Arrows point from the referencing side to the referenced one: from this
+      // asset to what it uses (left), from the users (right) to this asset.
+      const [x1, y1, x2, y2] = uses
+        ? [m.left - box.left, my, r.right - box.left, ny]
+        : [r.left - box.left, ny, m.right - box.left, my];
+      const dx = Math.max(30, Math.abs(x2 - x1) * 0.5);
       out.push({
         key,
-        d: `M${x1},${ya} C${x1 + dx},${ya} ${x2 - dx},${yb} ${x2},${yb}`,
+        d: `M${x1},${y1} C${x1 - dx},${y1} ${x2 + dx},${y2} ${x2},${y2}`,
         kind: node.kind,
         soft: soft(node),
         width: width(node),
@@ -156,7 +159,7 @@
 
   $effect(() => {
     void deps;
-    void right;
+    void left;
     layout();
   });
   $effect(() => {
@@ -194,7 +197,7 @@
       {#if deps.uses.some((n) => n.kind === "missing")}
         <span class="bad"><strong>{deps.uses.filter((n) => n.kind === "missing").length}</strong> missing</span>
       {/if}
-      <span class="dim">{deps.scanned.toLocaleString()} packages read{#if deps.internal.length} · {deps.internal.length} references inside the asset{/if}</span>
+      <span class="dim">{deps.scanned.toLocaleString()} files read{#if deps.internal.length} · {deps.internal.length} references inside the asset{/if}</span>
       {#if loading}<span class="spin dim"><Icon name="fetch" size={12} /></span>{/if}
       <span class="legend">
         <span><i class="l asset"></i>hard</span>
@@ -203,10 +206,10 @@
       </span>
     </div>
 
-    {#if !deps.unreal && deps.uses.length === 0 && deps.usedBy.length === 0}
+    {#if !deps.unreal && !deps.unity && deps.uses.length === 0 && deps.usedBy.length === 0}
       <p class="dim note">
-        No Unreal project was found, so no references could be read from the files. Assets listed in the manifest's
-        <code>includes</code> show up here; Unity references follow later.
+        No Unreal or Unity project was found, so no references could be read from the files. Assets listed in the
+        manifest's <code>includes</code> show up here.
       </p>
     {/if}
 
@@ -233,11 +236,17 @@
       </svg>
 
       <div class="col left">
-        <h4 title="Assets whose files reference this asset's files">Used by</h4>
-        {#each deps.usedBy as n (n.id)}
-          {@render node("usedBy", n)}
+        <h4>Uses</h4>
+        {#each left as g (g.title)}
+          <p class="group" title={g.hint}>{g.title}</p>
+          {#each g.nodes as n (n.kind + n.id)}
+            {@render node("uses", n)}
+          {/each}
+          {#if g.more}
+            <button class="more" onclick={() => (showAll[g.title] = true)}>+ {g.more} more</button>
+          {/if}
         {:else}
-          <p class="none">No other asset uses it.</p>
+          <p class="none">Uses nothing outside itself.</p>
         {/each}
       </div>
 
@@ -250,17 +259,11 @@
       </div>
 
       <div class="col right">
-        <h4>Uses</h4>
-        {#each right as g (g.title)}
-          <p class="group" title={g.hint}>{g.title}</p>
-          {#each g.nodes as n (n.kind + n.id)}
-            {@render node("uses", n)}
-          {/each}
-          {#if g.more}
-            <button class="more" onclick={() => (showAll[g.title] = true)}>+ {g.more} more</button>
-          {/if}
+        <h4 title="Assets whose files reference this asset's files">Used by</h4>
+        {#each deps.usedBy as n (n.id)}
+          {@render node("usedBy", n)}
         {:else}
-          <p class="none">Uses nothing outside itself.</p>
+          <p class="none">No other asset uses it.</p>
         {/each}
       </div>
     </div>
@@ -306,7 +309,7 @@
     {#if deps.failed.length || deps.truncated}
       <details class="failed">
         <summary>
-          {#if deps.truncated}Only the first {deps.scanned.toLocaleString()} packages were read.{/if}
+          {#if deps.truncated}Only the first {deps.scanned.toLocaleString()} files were read.{/if}
           {#if deps.failed.length}{deps.failed.length} {deps.failed.length === 1 ? "file" : "files"} could not be read.{/if}
         </summary>
         <ul>
@@ -340,7 +343,7 @@
     <span class="ntext">
       <span class="nname">{n.name}</span>
       <span class="nsub">
-        {#if n.kind === "asset"}{n.assetKind ? kindLabel(n.assetKind) : ""}{#if n.latest} · {n.latest}{/if}{:else if n.kind === "file" || n.kind === "missing"}{dirName(n.id)}{:else}/Script, /Engine, …{/if}
+        {#if n.kind === "asset"}{n.assetKind ? kindLabel(n.assetKind) : ""}{#if n.latest} · {n.latest}{/if}{:else if n.kind === "file" || n.kind === "missing"}{dirName(n.id)}{:else}{deps?.unity && !deps.unreal ? "Built-in, packages" : deps?.unity ? "Engine, packages" : "/Script, /Engine, …"}{/if}
       </span>
     </span>
     {#if n.included}<span class="badge">included</span>{/if}
@@ -399,7 +402,7 @@
   .canvas {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(180px, 1fr) minmax(170px, 230px) minmax(220px, 1.2fr);
+    grid-template-columns: minmax(220px, 1.2fr) minmax(170px, 230px) minmax(180px, 1fr);
     column-gap: 72px;
     padding: 8px 4px 16px;
     min-height: 260px;

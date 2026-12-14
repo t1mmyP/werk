@@ -235,12 +235,23 @@ ui/src/lib/assets/
 
 1. ✅ **Asset und Versionen** (umgesetzt, Branch `feat/assets`): Manifest in `werk-project`, Versions-Refs in `werk-git`
    (inkl. Refspec), Restore der eigenen Dateien (Testen und Überschreiben), Tab **Assets**
-   mit Liste, Timeline und Thumbnail (uasset-Thumbnail, bei Unity ein Vorschaubild).
-2. **Abhängigkeitsgraph:** Unreal mit dem bestehenden Parser plus Soft-Referenzen,
-   Unity mit GUID-Index und YAML-Scanner, Blob-Cache. Anzeige als Baum mit
-   Veraltet-Status.
+   mit Liste, Timeline und Thumbnail (uasset-Thumbnail; für Unity gibt es noch kein
+   automatisches Vorschaubild, nur ein selbst gewähltes Bild).
+2. **Abhängigkeitsgraph** (teilweise umgesetzt): Unreal mit dem bestehenden Parser
+   plus Soft-Referenzen ✅, Unity mit GUID-Index und YAML-Scanner (`crates/werk-unity`,
+   liest auch die `.meta`-Dateien, z. B. umgemappte Materialien eines Modells) ✅,
+   Anzeige als Graph ✅. Offen: Blob-Cache (heute In-Memory-Cache nach Größe und
+   Änderungszeit, nur Arbeitskopie), Veraltet-Status.
+   Unity-Hinweise: binär gespeicherte Assets werden als „nicht lesbar“ gemeldet
+   (Force Text nötig); GUIDs aus Paketen, die nicht in `Library/PackageCache`
+   liegen (frischer Clone, Unity nie geöffnet), erscheinen als „fehlt“.
 3. **Lock und Zurückholen mit Abhängigkeiten:** Lock beim Veröffentlichen, die drei
    Restore-Modi, Wirkungsanalyse.
+- **Scene-Ansicht** (außerhalb der Phasen): Unreal-Levels (`.umap`) ✅. Unity-Scenes
+  (`.unity`) als Nächstes: Dokumente aus `werk-unity` lesen (GameObject, Transform,
+  MeshFilter/Renderer, Light, Camera), engine-neutrales Szenenmodell (Unity: Meter,
+  Y oben, linkshändig, Quaternionen), Built-in-Meshes als Formen, FBX-Bounds über den
+  vorhandenen Model-Loader, Prefab-Instanzen erst als Marker, dann aufgelöst.
 4. **Pipeline-Komfort:** Status-Workflow (WIP/Review/Approved), Notizen und Review
    an Versionen, LFS-Locks pro Asset („auschecken“), optional Rollen pro Datei
    (Quelle/Export/Engine).

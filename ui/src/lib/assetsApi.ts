@@ -117,6 +117,8 @@ export interface Dependencies {
   truncated: boolean;
   /** An Unreal project was found. */
   unreal: boolean;
+  /** A Unity project was found. */
+  unity: boolean;
 }
 
 export interface BrowseEntry {

@@ -5687,6 +5687,7 @@ dependencies = [
  "werk-git",
  "werk-project",
  "werk-uasset",
+ "werk-unity",
 ]
 
 [[package]]
@@ -5741,6 +5742,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "werk-unity"
+version = "0.1.4"
+dependencies = [
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

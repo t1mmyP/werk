@@ -1,13 +1,18 @@
 //! Dependencies between assets, read from the files themselves (phase 2 of
 //! `docs/plans/asset-versionierung.md`).
 //!
-//! For now this covers Unreal: every package of an asset is read with
-//! `werk-uasset` (header only: import table plus soft references), and the
-//! package names (`/Game/Characters/Hero/M_Skin`) are mapped back to files
-//! through the project's mount points (`<Project>/Content` for `/Game`, a
-//! plugin's `Content` folder for `/<Plugin>`). A referenced file either belongs
-//! to another asset, to no asset at all (a loose file), is missing, or lies
-//! outside the project (engine and script packages).
+//! - **Unreal:** every package of an asset is read with `werk-uasset` (header
+//!   only: import table plus soft references), and the package names
+//!   (`/Game/Characters/Hero/M_Skin`) are mapped back to files through the
+//!   project's mount points (`<Project>/Content` for `/Game`, a plugin's
+//!   `Content` folder for `/<Plugin>`).
+//! - **Unity:** text assets (scenes, prefabs, materials, …) and `.meta` files
+//!   are scanned for GUIDs with `werk-unity`, and the GUIDs are mapped back to
+//!   files through an index over the project's `.meta` files.
+//!
+//! A referenced file either belongs to another asset, to no asset at all (a
+//! loose file), is missing, or lies outside the project (engine and script
+//! packages, Unity's built-in resources and downloaded packages).
 //!
 //! Results per file are cached in memory by size and modification time.
 
@@ -21,10 +26,11 @@ use serde::Serialize;
 use werk_git::{MemberSet, Repo};
 use werk_project::assets as manifest;
 use werk_uasset::PackageReferences;
+use werk_unity::{GuidIndex, Location, Reference};
 
 use crate::{find, root, Result};
 
-/// At most this many packages are read per request.
+/// At most this many files are read per request.
 const MAX_SCAN: usize = 4000;
 /// Package headers practically always fit in here; bigger files are read whole only if needed.
 const HEADER_BYTES: u64 = 16 * 1024 * 1024;
@@ -86,16 +92,33 @@ pub struct Dependencies {
     pub truncated: bool,
     /// An Unreal project was found (without one nothing can be resolved).
     pub unreal: bool,
+    /// A Unity project was found.
+    pub unity: bool,
 }
 
 // ---- reading packages -------------------------------------------------------
 
-type Cache = Mutex<HashMap<PathBuf, (u64, SystemTime, Arc<PackageReferences>)>>;
+type Cache<T> = Mutex<HashMap<PathBuf, (u64, SystemTime, Arc<T>)>>;
 
-fn cache() -> &'static Cache {
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
+/// `read(full, len)` once per file content, judged by size and modification time.
+fn cached<T>(
+    cache: &Cache<T>,
+    full: &Path,
+    read: impl FnOnce(&Path, u64) -> std::result::Result<T, String>,
+) -> std::result::Result<Arc<T>, String> {
+    let meta = std::fs::metadata(full).map_err(|e| e.to_string())?;
+    let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    if let Some((len, time, value)) = cache.lock().unwrap().get(full) {
+        if *len == meta.len() && *time == modified {
+            return Ok(value.clone());
+        }
+    }
+    let value = Arc::new(read(full, meta.len())?);
+    cache.lock().unwrap().insert(full.to_path_buf(), (meta.len(), modified, value.clone()));
+    Ok(value)
 }
+
+const LFS_POINTER: &[u8] = b"version https://git-lfs";
 
 fn is_package(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
@@ -103,32 +126,43 @@ fn is_package(path: &str) -> bool {
 }
 
 fn read_refs(full: &Path) -> std::result::Result<Arc<PackageReferences>, String> {
-    let meta = std::fs::metadata(full).map_err(|e| e.to_string())?;
-    let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    if let Some((len, time, refs)) = cache().lock().unwrap().get(full) {
-        if *len == meta.len() && *time == modified {
-            return Ok(refs.clone());
+    static CACHE: OnceLock<Cache<PackageReferences>> = OnceLock::new();
+    cached(CACHE.get_or_init(Default::default), full, |full, len| {
+        let mut head = Vec::new();
+        std::fs::File::open(full)
+            .and_then(|f| f.take(HEADER_BYTES).read_to_end(&mut head))
+            .map_err(|e| e.to_string())?;
+        if head.starts_with(LFS_POINTER) {
+            return Err("stored in Git LFS and not downloaded".into());
         }
-    }
-    let mut head = Vec::new();
-    std::fs::File::open(full)
-        .and_then(|f| f.take(HEADER_BYTES).read_to_end(&mut head))
-        .map_err(|e| e.to_string())?;
-    if head.starts_with(b"version https://git-lfs") {
-        return Err("stored in Git LFS and not downloaded".into());
-    }
-    let refs = match werk_uasset::references(&head) {
-        Ok(r) => r,
-        Err(_) if meta.len() > HEADER_BYTES => {
-            let all = std::fs::read(full).map_err(|e| e.to_string())?;
-            werk_uasset::references(&all).map_err(|e| e.to_string())?
+        match werk_uasset::references(&head) {
+            Ok(r) => Ok(r),
+            Err(_) if len > HEADER_BYTES => {
+                let all = std::fs::read(full).map_err(|e| e.to_string())?;
+                werk_uasset::references(&all).map_err(|e| e.to_string())
+            }
+            Err(e) => Err(e.to_string()),
         }
-        Err(e) => return Err(e.to_string()),
-    };
-    let refs = Arc::new(refs);
-    cache().lock().unwrap().insert(full.to_path_buf(), (meta.len(), modified, refs.clone()));
-    Ok(refs)
+    })
 }
+
+/// The GUIDs a Unity text asset or `.meta` file names.
+fn read_unity_refs(full: &Path) -> std::result::Result<Arc<Vec<Reference>>, String> {
+    static CACHE: OnceLock<Cache<Vec<Reference>>> = OnceLock::new();
+    cached(CACHE.get_or_init(Default::default), full, |full, _| {
+        let bytes = std::fs::read(full).map_err(|e| e.to_string())?;
+        if bytes.starts_with(LFS_POINTER) {
+            return Err("stored in Git LFS and not downloaded".into());
+        }
+        if !werk_unity::is_text(&bytes) {
+            return Err("saved as binary; set Project Settings › Editor › Asset Serialization to Force Text".into());
+        }
+        Ok(werk_unity::references(&String::from_utf8_lossy(&bytes)))
+    })
+}
+
+/// Name of the node that stands for Unity's built-in resources.
+const UNITY_BUILTIN: &str = "Unity built-in resources";
 
 // ---- package names to files -------------------------------------------------
 
@@ -240,21 +274,31 @@ enum Target {
 struct Scanner {
     root: PathBuf,
     mounts: Mounts,
+    unity: GuidIndex,
     scanned: usize,
     failed: Vec<(String, String)>,
     truncated: bool,
 }
 
 impl Scanner {
-    /// Every reference of the packages among `files`: (from, target, soft).
+    /// Every reference of the packages and Unity files among `files`: (from, target, soft).
     fn links(&mut self, files: &[String]) -> Vec<(String, Target, bool)> {
         let mut out = Vec::new();
-        for path in files.iter().filter(|p| is_package(p)) {
+        for path in files {
+            let unreal = is_package(path);
+            let unity = !self.unity.is_empty() && (werk_unity::is_text_asset(path) || werk_unity::is_meta(path));
+            if !unreal && !unity {
+                continue;
+            }
             if self.scanned >= MAX_SCAN {
                 self.truncated = true;
                 break;
             }
             self.scanned += 1;
+            if unity {
+                self.unity_links(path, &mut out);
+                continue;
+            }
             let refs = match read_refs(&self.root.join(path)) {
                 Ok(r) => r,
                 Err(e) => {
@@ -274,6 +318,31 @@ impl Scanner {
             }
         }
         out
+    }
+
+    /// References of one Unity file; those of `Rock.fbx.meta` count as `Rock.fbx`'s.
+    fn unity_links(&mut self, path: &str, out: &mut Vec<(String, Target, bool)>) {
+        let refs = match read_unity_refs(&self.root.join(path)) {
+            Ok(r) => r,
+            Err(e) => {
+                self.failed.push((path.to_string(), e));
+                return;
+            }
+        };
+        let from = werk_unity::meta_target(path).unwrap_or(path);
+        for r in refs.iter() {
+            let target = if werk_unity::is_builtin(&r.guid) {
+                Target::External(UNITY_BUILTIN.to_string())
+            } else {
+                match self.unity.get(&r.guid) {
+                    Some(Location::Project(file)) if file == from => continue,
+                    Some(Location::Project(file)) => Target::File(file.clone()),
+                    Some(Location::Package(file)) => Target::External(file.clone()),
+                    None => Target::Missing(format!("GUID {}", r.guid)),
+                }
+            };
+            out.push((from.to_string(), target, false));
+        }
     }
 }
 
@@ -299,7 +368,9 @@ pub fn dependencies(repo: &Repo, id: &str) -> Result<Dependencies> {
 
     let mounts = Mounts::find(&root);
     let unreal = !mounts.0.is_empty();
-    let mut scanner = Scanner { root: root.clone(), mounts, scanned: 0, failed: vec![], truncated: false };
+    let unity_index = GuidIndex::build(&root, &werk_unity::find_projects(&root, 3));
+    let unity = !unity_index.is_empty();
+    let mut scanner = Scanner { root: root.clone(), mounts, unity: unity_index, scanned: 0, failed: vec![], truncated: false };
 
     // ---- uses
     let mut nodes: BTreeMap<(DepKind, String), DepNode> = BTreeMap::new();
@@ -395,5 +466,6 @@ pub fn dependencies(repo: &Repo, id: &str) -> Result<Dependencies> {
         failed: scanner.failed,
         truncated: scanner.truncated,
         unreal,
+        unity,
     })
 }
