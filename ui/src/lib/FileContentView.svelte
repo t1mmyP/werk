@@ -5,6 +5,7 @@
   import ImagePreview from "./preview/ImagePreview.svelte";
   import ModelPreview from "./preview/ModelPreview.svelte";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import UnityScenePreview from "./unity/UnityScenePreview.svelte";
   import ToeView from "./touchdesigner/ToeView.svelte";
 
   let {
@@ -32,7 +33,7 @@
     bytes = null;
     bytesError = null;
     // Unreal assets and TouchDesigner files are read in the backend, not from raw bytes.
-    if (!id || !f || !k || k === "unreal" || k === "touchdesigner") return;
+    if (!id || !f || !k || k === "unreal" || k === "unity" || k === "touchdesigner") return;
     let stale = false;
     bytesLoading = true;
     api
@@ -75,6 +76,10 @@
     {#if previewing && kind === "unreal"}
       <div class="unreal">
         <UnrealAssetView path={file.path} before={null} after={{ kind: "commit", id: commitId!, path: file.path }} />
+      </div>
+    {:else if previewing && kind === "unity"}
+      <div class="unreal">
+        <UnityScenePreview path={file.path} before={null} after={{ kind: "commit", id: commitId!, path: file.path }} />
       </div>
     {:else if previewing && kind === "touchdesigner"}
       <div class="unreal">

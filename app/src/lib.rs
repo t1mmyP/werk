@@ -16,6 +16,7 @@ mod team;
 mod terminal;
 mod tracker;
 mod touchdesigner;
+mod unity;
 mod unreal;
 mod updater;
 
@@ -980,6 +981,7 @@ pub fn run() {
             save_project_settings,
             unreal::unreal_asset,
             unreal::unreal_scene,
+            unity::unity_scene,
             assets::assets_list,
             assets::asset_detail,
             assets::asset_preview_members,

@@ -41,18 +41,18 @@ pub struct AssetCompare {
 }
 
 impl AssetSource {
-    fn path(&self) -> &str {
+    pub(crate) fn path(&self) -> &str {
         match self {
             AssetSource::Working { path, .. } | AssetSource::Commit { path, .. } => path,
         }
     }
 
-    fn read(&self, repo: &Repo) -> werk_git::Result<Vec<u8>> {
+    pub(crate) fn read(&self, repo: &Repo) -> werk_git::Result<Vec<u8>> {
         self.read_other(repo, self.path())
     }
 
     /// Another file from the same version (working copy or commit).
-    fn read_other(&self, repo: &Repo, path: &str) -> werk_git::Result<Vec<u8>> {
+    pub(crate) fn read_other(&self, repo: &Repo, path: &str) -> werk_git::Result<Vec<u8>> {
         match self {
             AssetSource::Working { source, .. } => repo.working_file_bytes(path, source),
             AssetSource::Commit { id, .. } => repo.commit_file_bytes(id, path),

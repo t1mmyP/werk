@@ -5,6 +5,7 @@
   import ModelPreview from "../preview/ModelPreview.svelte";
   import ToeView from "../touchdesigner/ToeView.svelte";
   import UnrealAssetView from "../unreal/UnrealAssetView.svelte";
+  import UnityScenePreview from "../unity/UnityScenePreview.svelte";
   import FileThumb from "./FileThumb.svelte";
   import { CATEGORY_LABEL, categoryOf } from "./files";
 
@@ -29,7 +30,7 @@
     bytes = null;
     text = null;
     error = null;
-    if (k === "unreal" || k === "touchdesigner") return;
+    if (k === "unreal" || k === "unity" || k === "touchdesigner") return;
     let stale = false;
     loading = true;
     api
@@ -61,6 +62,8 @@
 <div class="preview">
   {#if kind === "unreal"}
     <UnrealAssetView {path} before={null} after={source} {reloadKey} />
+  {:else if kind === "unity"}
+    <UnityScenePreview {path} before={null} after={source} {reloadKey} />
   {:else if kind === "touchdesigner"}
     <ToeView {path} before={null} after={source} {reloadKey} />
   {:else if error}

@@ -27,9 +27,15 @@ export function assetName(path: string): string {
   return packageOf(path).split("/").pop() ?? path;
 }
 
-/** `/Game/Props/SM_Chair.SM_Chair` → `/Game/Props/SM_Chair`. */
+/**
+ * `/Game/Props/SM_Chair.SM_Chair` → `/Game/Props/SM_Chair`; for Unity files the
+ * path without its extension (`Assets/Props/Rock.fbx` → `Assets/Props/Rock`).
+ * Only the last segment is cut, so folders may contain dots.
+ */
 export function packageOf(path: string): string {
-  return path.split(".")[0];
+  const slash = path.lastIndexOf("/");
+  const dot = path.indexOf(".", slash + 1);
+  return dot < 0 ? path : path.slice(0, dot);
 }
 
 export type AssetKind = "mesh" | "material" | "blueprint";
@@ -49,7 +55,7 @@ export function usedAssets(data: SceneData): UsedAsset[] {
     const key = `${kind}:${path}`;
     let a = map.get(key);
     if (!a) {
-      a = { path, kind, users: [], missing: data.missing[packageOf(path)] ?? null };
+      a = { path, kind, users: [], missing: data.missing[path] ?? data.missing[packageOf(path)] ?? null };
       map.set(key, a);
     }
     if (!a.users.includes(actor)) a.users.push(actor);
@@ -142,13 +148,24 @@ export function markerTexture(category: SceneCategory): THREE.Texture {
 
 // ---- Proxy shapes
 
-export type Primitive = "box" | "sphere" | "cylinder" | "cone" | "pyramid";
+export type Primitive = "box" | "sphere" | "cylinder" | "capsule" | "cone" | "pyramid";
+
+/** Unity's built-in meshes (named `Built-in/<Name>` by the backend). */
+const UNITY_PRIMITIVES: Record<string, Primitive> = {
+  Cube: "box",
+  Sphere: "sphere",
+  Cylinder: "cylinder",
+  Capsule: "capsule",
+  Plane: "box",
+  Quad: "box",
+};
 
 /**
  * Engine and Starter Content meshes that are simple shapes, so they can be drawn
  * as the shape itself (fitted to the mesh bounds) instead of a box.
  */
 export function primitiveFor(mesh: string): Primitive | null {
+  if (mesh.startsWith("Built-in/")) return UNITY_PRIMITIVES[mesh.slice("Built-in/".length)] ?? null;
   const pkg = packageOf(mesh);
   if (!/^\/Engine\/(BasicShapes|EngineMeshes|MapTemplates)\//.test(pkg) && !/\/StarterContent\/Shapes\//.test(pkg)) {
     return null;
@@ -171,6 +188,9 @@ export function unitGeometry(p: Primitive): THREE.BufferGeometry {
       return new THREE.SphereGeometry(0.5, 32, 16);
     case "cylinder":
       return new THREE.CylinderGeometry(0.5, 0.5, 1, 32);
+    case "capsule":
+      // Twice as tall as wide, squashed into the unit cube: bounds of 1 × 2 × 1 make the caps round again.
+      return new THREE.CapsuleGeometry(0.5, 1, 8, 24).scale(1, 0.5, 1);
     case "cone":
       return new THREE.ConeGeometry(0.5, 1, 32);
     case "pyramid":

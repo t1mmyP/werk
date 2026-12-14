@@ -4,6 +4,7 @@
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { api, type AssetSource, type SceneActor, type SceneCategory, type SceneData, type Vec3 } from "../api";
   import Icon from "../Icon.svelte";
+  import { measureModels } from "./modelBounds";
   import {
     assetName,
     attachParents,
@@ -22,11 +23,17 @@
     type UsedAsset,
   } from "./scene";
 
-  // A level (.umap) as an outliner-like list of its actors and a 3D view.
-  // Geometry is not loaded: simple engine shapes are drawn as that shape, other
-  // meshes as the bounds stored in the mesh asset, point-like actors (lights,
-  // cameras, …) as markers. Editor thumbnails show what a mesh looks like.
-  let { source, reloadKey }: { source: AssetSource; reloadKey?: unknown } = $props();
+  // A level (.umap) or Unity scene/prefab as an outliner-like list of its
+  // objects and a 3D view. Geometry is not drawn: simple engine shapes are drawn
+  // as that shape, other meshes as their bounds (stored in the mesh asset, or
+  // for Unity models measured here), point-like actors (lights, cameras, …) as
+  // markers. Editor thumbnails (Unreal only) show what a mesh looks like.
+  let {
+    source,
+    reloadKey,
+    engine = "unreal",
+  }: { source: AssetSource; reloadKey?: unknown; engine?: "unreal" | "unity" } = $props();
+  const unity = $derived(engine === "unity");
 
   let data = $state<SceneData | null>(null);
   let error = $state<string | null>(null);
@@ -48,12 +55,21 @@
     void reloadKey;
     error = null;
     let stale = false;
-    api
-      .unrealScene(src)
-      .then((d) => {
+    (engine === "unity" ? api.unityScene(src) : api.unrealScene(src))
+      .then(async (d) => {
         if (stale) return;
         data = d;
         if (selected && !d.scene?.actors.some((a) => a.id === selected)) selected = null;
+        // Unity keeps no bounds for models: load them here and measure.
+        const models = Object.keys(d.models ?? {}).filter((p) => !d.bounds[p]);
+        if (!models.length) return;
+        const measured = await measureModels(src, d.models!, models, () => stale);
+        if (stale) return;
+        data = {
+          ...d,
+          bounds: { ...d.bounds, ...measured.bounds },
+          missing: { ...d.missing, ...measured.missing },
+        };
       })
       .catch((e) => !stale && (error = String(e)));
     return () => (stale = true);
@@ -162,7 +178,11 @@
   const selectedRoot = $derived(selectedActor?.components.find((c) => c.id === selectedActor.root) ?? null);
   const selectedAssets = $derived(selectedActor ? assets.filter((a) => a.users.includes(selectedActor.id)) : []);
 
-  const KIND_LABEL: Record<AssetKind, string> = { mesh: "Meshes", material: "Materials", blueprint: "Blueprints" };
+  const KIND_LABEL = $derived<Record<AssetKind, string>>({
+    mesh: "Meshes",
+    material: "Materials",
+    blueprint: unity ? "Prefabs" : "Blueprints",
+  });
   const assetGroups = $derived(
     (["mesh", "material", "blueprint"] as AssetKind[])
       .map((kind) => ({ kind, items: assets.filter((a) => a.kind === kind) }))
@@ -452,7 +472,11 @@
 
   /** Lights the proxies from the level's own directional light, if it has one. */
   function aimSun(list: SceneActor[], nodes: Map<string, THREE.Object3D>) {
-    const light = list.find((a) => a.components.some((c) => c.id === a.root && c.class === "DirectionalLightComponent"));
+    const light = list.find((a) =>
+      a.components.some(
+        (c) => c.id === a.root && (c.class === "DirectionalLightComponent" || c.class === "Light (Directional)"),
+      ),
+    );
     const root = light?.root ? nodes.get(light.root) : undefined;
     if (!root) {
       sun.position.set(-0.4, 1, 0.3);
@@ -680,7 +704,7 @@
         </div>
         <div class="list" bind:this={listEl}>
           {#if !data}
-            <div class="empty dim">Reading level…</div>
+            <div class="empty dim">{unity ? "Reading scene…" : "Reading level…"}</div>
           {:else if !tree.length}
             <div class="empty dim">No objects match.</div>
           {:else}
@@ -714,7 +738,9 @@
               {/if}
             {/each}
           {:else}
-            <div class="empty dim">{data ? "The level uses no assets." : "Reading level…"}</div>
+            <div class="empty dim">
+              {data ? `The ${unity ? "scene" : "level"} uses no assets.` : unity ? "Reading scene…" : "Reading level…"}
+            </div>
           {/each}
         </div>
       {/if}
@@ -733,19 +759,24 @@
           <dl>
             <dt>Type</dt>
             <dd>{CATEGORY[selectedActor.category].label} · <span class="mono">{selectedActor.class}</span></dd>
-            {#if selectedActor.blueprint}<dt>Blueprint</dt><dd class="mono" title={selectedActor.blueprint}>{assetName(selectedActor.blueprint)}</dd>{/if}
+            {#if selectedActor.blueprint}<dt>{unity ? "Prefab" : "Blueprint"}</dt><dd class="mono" title={selectedActor.blueprint}>{assetName(selectedActor.blueprint)}</dd>{/if}
             {#if selectedActor.folder}<dt>Folder</dt><dd>{selectedActor.folder}</dd>{/if}
             {#if parents.get(selectedActor.id)}
               {@const p = byId.get(parents.get(selectedActor.id)!)}
               <dt>Attached to</dt>
               <dd><button class="link" onclick={() => p && select(p.id, true)}>{p?.name}</button></dd>
             {/if}
-            {#if selectedRoot}
+            {#if selectedRoot && data?.local?.[selectedRoot.id]}
+              {@const t = data.local[selectedRoot.id]}
+              <dt>Position</dt><dd class="mono">{fmt(t.position)}</dd>
+              <dt>Rotation</dt><dd class="mono">{fmt(t.rotation)}</dd>
+              <dt>Scale</dt><dd class="mono">{fmt(t.scale)}</dd>
+            {:else if selectedRoot}
               <dt>Location</dt><dd class="mono">{fmt(selectedRoot.location)}</dd>
               <dt>Rotation</dt><dd class="mono">{fmt(selectedRoot.rotation)}</dd>
               <dt>Scale</dt><dd class="mono">{fmt(selectedRoot.scale)}</dd>
             {/if}
-            {#if selectedActor.hidden}<dt>Hidden</dt><dd>in game</dd>{/if}
+            {#if selectedActor.hidden}<dt>Hidden</dt><dd>{unity ? "inactive" : "in game"}</dd>{/if}
           </dl>
           {#if selectedAssets.length}
             <h4>Uses</h4>

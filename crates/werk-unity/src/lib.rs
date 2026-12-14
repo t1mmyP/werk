@@ -10,10 +10,13 @@
 //! - [`index`]: Unity projects in a folder and a GUID → file index over their
 //!   `.meta` files (`Assets/`, local `Packages/`, and the downloaded packages
 //!   in `Library/PackageCache`).
+//! - [`scene`]: the objects of a scene or prefab, prefab instances expanded,
+//!   and the conversion to Unreal's axes and units.
 //!
 //! Everything here only reads; unreadable files are skipped, never a panic.
 
 pub mod index;
+pub mod scene;
 pub mod yaml;
 
 pub use index::{find_projects, GuidIndex, Location};

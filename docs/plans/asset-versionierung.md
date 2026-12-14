@@ -247,11 +247,16 @@ ui/src/lib/assets/
    liegen (frischer Clone, Unity nie geöffnet), erscheinen als „fehlt“.
 3. **Lock und Zurückholen mit Abhängigkeiten:** Lock beim Veröffentlichen, die drei
    Restore-Modi, Wirkungsanalyse.
-- **Scene-Ansicht** (außerhalb der Phasen): Unreal-Levels (`.umap`) ✅. Unity-Scenes
-  (`.unity`) als Nächstes: Dokumente aus `werk-unity` lesen (GameObject, Transform,
-  MeshFilter/Renderer, Light, Camera), engine-neutrales Szenenmodell (Unity: Meter,
-  Y oben, linkshändig, Quaternionen), Built-in-Meshes als Formen, FBX-Bounds über den
-  vorhandenen Model-Loader, Prefab-Instanzen erst als Marker, dann aufgelöst.
+- **Scene-Ansicht** (außerhalb der Phasen): Unreal-Levels (`.umap`) ✅, Unity-Scenes und
+  Prefabs (`.unity`, `.prefab`) ✅: `werk-unity/src/scene.rs` liest GameObjects,
+  Transforms, Meshes, Lights, Kameras und Collider, löst Prefab-Instanzen samt Overrides
+  auf (Modell-Instanzen bleiben ein Objekt), `app/src/unity.rs` rechnet in das Szenenmodell
+  der Unreal-Ansicht um (cm, Z oben). Bounds: Built-in-Meshes als Formen, Mesh-Assets
+  (`m_LocalAABB`), SkinnedMeshRenderer (`m_AABB`), Modelle (FBX & Co.) werden im UI
+  geladen und vermessen (Import-Skalierung aus der `.meta`).
+  Offen: Meshes aus Paketen (`Library/PackageCache`), Teil-Meshes eines Modells
+  (heute die Bounds des ganzen Modells), UI-Layout (RectTransform), Reihenfolge der
+  Kinder wie im Editor (`m_Children`), Vorschaubilder.
 4. **Pipeline-Komfort:** Status-Workflow (WIP/Review/Approved), Notizen und Review
    an Versionen, LFS-Locks pro Asset („auschecken“), optional Rollen pro Datei
    (Quelle/Export/Engine).

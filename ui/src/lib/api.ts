@@ -178,7 +178,9 @@ export type AssetSource =
   | { kind: "working"; path: string; source: "head" | "index" | "workdir" }
   | { kind: "commit"; id: string; path: string };
 
-// ---- Unreal levels (.umap), read by werk-uasset
+// ---- Unreal levels (.umap), read by werk-uasset; Unity scenes and prefabs
+// (.unity, .prefab), read by werk-unity, come in the same shape (Unreal axes
+// and centimetres) with a few extras.
 
 export type SceneCategory =
   | "geometry"
@@ -246,6 +248,12 @@ export interface SceneData {
   /** Packages that could not be read, with the reason. */
   missing: Record<string, string>;
   error: string | null;
+  /** Unity scenes say so; Unreal levels leave it out. */
+  engine?: "unity";
+  /** Unity: model files used as meshes, with their import scale; their bounds are measured here. */
+  models?: Record<string, { globalScale: number; useFileScale: boolean }>;
+  /** Unity: the transforms as Unity shows them (metres, Euler degrees), by component id. */
+  local?: Record<string, { position: Vec3; rotation: Vec3; scale: Vec3 }>;
 }
 
 // ---- TouchDesigner (.toe / .tox), read by werk-toe
@@ -718,6 +726,8 @@ export const api = {
     invoke<AssetCompare>("unreal_asset", { before, after, repo: boundRepo }),
   /** Actors of an Unreal level with the bounds of the meshes they use. */
   unrealScene: (source: AssetSource) => invoke<SceneData>("unreal_scene", { source, repo: boundRepo }),
+  /** Objects of a Unity scene or prefab, in the same shape as an Unreal level. */
+  unityScene: (source: AssetSource) => invoke<SceneData>("unity_scene", { source, repo: boundRepo }),
   /** Reads up to two versions of a TouchDesigner .toe/.tox; a null side did not exist. */
   touchdesignerFile: (before: AssetSource | null, after: AssetSource | null) =>
     invoke<ToeCompare>("touchdesigner_file", { before, after, repo: boundRepo }),

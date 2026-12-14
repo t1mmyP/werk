@@ -111,6 +111,36 @@ pub struct Bounds {
     pub extent: [f64; 3],
 }
 
+impl Component {
+    /// A component placed by someone else's reader (Unity scenes): every
+    /// transform value counts as set, nothing comes from class defaults.
+    #[allow(clippy::too_many_arguments)]
+    pub fn placed(
+        id: String,
+        name: String,
+        class: String,
+        parent: Option<String>,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Component {
+        Component {
+            id,
+            name,
+            class,
+            parent,
+            location,
+            rotation,
+            scale,
+            mesh: None,
+            materials: Vec::new(),
+            shape: None,
+            visible: true,
+            set: Set { location: true, rotation: true, scale: true, parent: true },
+        }
+    }
+}
+
 impl Scene {
     /// Reads the actors of a level. `None` when the package is not a level.
     pub fn read(info: &AssetInfo) -> Option<Scene> {

@@ -5660,6 +5660,7 @@ dependencies = [
  "werk-settings",
  "werk-toe",
  "werk-uasset",
+ "werk-unity",
 ]
 
 [[package]]
