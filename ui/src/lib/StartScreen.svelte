@@ -1,7 +1,7 @@
 <script lang="ts">
   import "@fontsource/bitcount-single/latin-500.css";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { api, engineLabel, entryOf, errorText, hostIcon, type EngineKind, type Environment, type ProjectOverview } from "./api";
   import Dialog from "./Dialog.svelte";
   import EngineIcon from "./EngineIcon.svelte";
@@ -24,6 +24,7 @@
     onSettings,
     onNewProject,
     onClone,
+    tabs,
   }: {
     recent: string[];
     env: Environment | null;
@@ -35,6 +36,8 @@
     onSettings?: () => void;
     onNewProject?: () => void;
     onClone?: () => void;
+    /** Open project tabs for the title bar (projects still open behind the start screen). */
+    tabs?: Snippet;
   } = $props();
 
   let view = $state<"local" | "remote">("local");
@@ -452,7 +455,7 @@
 {/snippet}
 
 <div class="start">
-  <TitleBar tagline="Version management for interactive projects">
+  <TitleBar tagline="Version management for interactive projects" {tabs}>
     {#snippet actions()}
       <div class="btn-group" role="group" aria-label="Add a project">
         {#if onClone}
