@@ -10,6 +10,10 @@ name: Nightly
 # 0.1.2 in app/tauri.conf.json → 0.1.3-nightly.20261130.42. They sort above the
 # current stable release and below the next one, so a nightly user is offered
 # the next stable release, and a user going back to stable is not "downgraded".
+#
+# The `nightly` tag points at a commit on top of main that only sets this
+# version in app/tauri.conf.json, so its message names the version
+# ("Nightly 0.1.3-nightly.20261130.42"). The commit is never pushed to main.
 
 on:
   schedule:
@@ -30,6 +34,7 @@ jobs:
       skip: ${{ steps.changed.outputs.skip }}
       version: ${{ steps.version.outputs.version }}
       release-id: ${{ steps.release.outputs.id }}
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,8 +45,11 @@ jobs:
         id: changed
         shell: bash
         run: |
+          # The tag points at the version commit, whose parent is the main commit
+          # it was built from (older nightlies point at main directly).
           last=$(git ls-remote origin refs/tags/nightly | cut -f1)
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$last" = "$GITHUB_SHA" ]; then
+          base=$([ -n "$last" ] && git rev-parse -q --verify "$last^" || true)
+          if [ "${{ github.event_name }}" = "schedule" ] && { [ "$last" = "$GITHUB_SHA" ] || [ "$base" = "$GITHUB_SHA" ]; }; then
             echo "Nightly is already at $GITHUB_SHA."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -58,6 +66,20 @@ jobs:
           version="$major.$minor.$((patch + 1))-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
           echo "Nightly version: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The app reports (and the updater compares) the version from tauri.conf.json.
+      - name: Create version commit
+        id: commit
+        if: steps.changed.outputs.skip != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node -e "const fs=require('fs');const p='app/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.version=process.env.VERSION;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Nightly $VERSION" -m "Automatic build of ${GITHUB_SHA::7} from main." -- app/tauri.conf.json
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Replace the previous nightly. Until the builds below have uploaded the
       # new latest.json, the nightly channel falls back to stable.
@@ -80,12 +102,15 @@ jobs:
             if [ -n "$since" ]; then
               echo "**Changes since $since:**"
               echo
-              git log --no-merges --format='- %s' "$since..HEAD" | head -n 40
+              git log --no-merges --format='- %s' "$since..$GITHUB_SHA" | head -n 40
             fi
           } > "$RUNNER_TEMP/notes.md"
 
+          # Pushing the tag also pushes the version commit; the release uses it.
+          git tag -f nightly HEAD
+          git push origin refs/tags/nightly
+
           gh release create nightly \
-            --target "$GITHUB_SHA" \
             --prerelease \
             --latest=false \
             --title "werk. nightly $VERSION" \
@@ -112,6 +137,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
 
       - uses: actions/setup-node@v4
         with:
@@ -132,14 +159,6 @@ jobs:
         shell: bash
         run: |
           node -e "if (!require('./app/tauri.conf.json').plugins?.updater?.pubkey) { console.error('plugins.updater.pubkey in app/tauri.conf.json is empty'); process.exit(1) }"
-
-      # The app reports (and the updater compares) the version from tauri.conf.json.
-      - name: Set nightly version
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          node -e "const fs=require('fs');const p='app/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.version=process.env.VERSION;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')"
 
       # Same signing as release.yml.
       - name: Prepare Apple signing

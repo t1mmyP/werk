@@ -15,11 +15,14 @@
     project = null,
     tagline = null,
     onHome,
+    tabs,
     actions,
   }: {
     project?: string | null;
     tagline?: string | null;
     onHome?: () => void;
+    /** Open project tabs; shown instead of the project name / tagline. */
+    tabs?: Snippet;
     actions?: Snippet;
   } = $props();
 </script>
@@ -30,7 +33,9 @@
   {:else}
     <span class="logo">werk.</span>
   {/if}
-  {#if project}
+  {#if tabs}
+    <div class="tabs">{@render tabs()}</div>
+  {:else if project}
     <span class="sep">/</span>
     <span class="project" title={project}>{project}</span>
   {:else if tagline}
@@ -93,8 +98,15 @@
   .tagline {
     margin-left: 6px;
   }
+  .tabs {
+    flex: 0 1 auto;
+    min-width: 0;
+    display: flex;
+    margin-left: 10px;
+  }
   .spacer {
     flex: 1;
+    min-width: 24px;
     align-self: stretch;
   }
   .actions {

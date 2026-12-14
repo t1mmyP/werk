@@ -64,6 +64,10 @@ pub struct ProjectOverview {
     favorite: bool,
     /// Listed under "Archived".
     archived: bool,
+    /// The user's own group on the start screen.
+    group: Option<String>,
+    /// The group (namespace) the project belongs to on its GitLab host.
+    host_group: Option<HostGroup>,
     /// The `origin` remote (else the first one).
     origin: Option<OriginView>,
     /// The werk. account assigned to the project.
@@ -83,6 +87,15 @@ pub struct OriginView {
     host: Option<String>,
     /// e.g. `owner/repo`.
     repo: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostGroup {
+    /// e.g. `gitlab.com`.
+    host: String,
+    /// Full namespace path, e.g. `studio/clients` for `studio/clients/app`.
+    path: String,
 }
 
 #[derive(Serialize)]
@@ -137,6 +150,8 @@ fn overview(store: &Store, path: &Path) -> ProjectOverview {
         error: None,
         favorite: false,
         archived: false,
+        group: None,
+        host_group: None,
         origin: None,
         account: None,
         git_user: None,
@@ -144,6 +159,7 @@ fn overview(store: &Store, path: &Path) -> ProjectOverview {
     let settings = store.project(path).unwrap_or_default();
     view.favorite = settings.favorite;
     view.archived = settings.archived;
+    view.group = settings.group.clone();
     if view.missing {
         return view;
     }
@@ -176,6 +192,7 @@ fn overview(store: &Store, path: &Path) -> ProjectOverview {
     if let Ok(repo) = Repo::open(path) {
         view.branch = repo.info().ok().and_then(|i| i.head_branch);
         view.origin = origin(&repo);
+        view.host_group = view.origin.as_ref().and_then(|o| gitlab_group(store, o));
         if view.account.is_none() {
             let config = repo.git2().config().ok();
             let get = |key: &str| {
@@ -200,6 +217,18 @@ fn origin(repo: &Repo) -> Option<OriginView> {
         name,
         url,
     })
+}
+
+/// The GitLab group of a remote: everything before the project's own name.
+/// GitLab is recognised by the host name or by an account configured for it.
+fn gitlab_group(store: &Store, origin: &OriginView) -> Option<HostGroup> {
+    let (host, repo) = (origin.host.as_ref()?, origin.repo.as_ref()?);
+    let gitlab = host.to_ascii_lowercase().contains("gitlab")
+        || store.accounts().unwrap_or_default().iter().any(|a| {
+            a.provider == werk_accounts::Provider::GitLab && werk_accounts::hosts_match(&a.host, host)
+        });
+    let (path, _) = repo.rsplit_once('/')?;
+    (gitlab && !path.is_empty()).then(|| HostGroup { host: host.clone(), path: path.to_string() })
 }
 
 #[tauri::command]
@@ -228,6 +257,44 @@ pub async fn set_project_flags(
             settings.archived = a;
         }
         store.save_project(path, &settings).map_err(err)
+    })
+    .await
+}
+
+fn clean_group(group: Option<String>) -> Option<String> {
+    group.map(|g| g.trim().to_string()).filter(|g| !g.is_empty())
+}
+
+/// Puts a project into one of the user's own start-screen groups, or takes it
+/// out again (`None`).
+#[tauri::command]
+pub async fn set_project_group(state: State<'_, AppState>, path: String, group: Option<String>) -> CmdResult<()> {
+    let store = state.store.clone();
+    blocking(move || {
+        let path = Path::new(&path);
+        let mut settings = store.project(path).map_err(err)?;
+        settings.group = clean_group(group);
+        store.save_project(path, &settings).map_err(err)
+    })
+    .await
+}
+
+/// Renames one of the user's own groups in every project, or dissolves it (`to`
+/// is `None`): its projects go back to their host group or to the plain list.
+#[tauri::command]
+pub async fn rename_project_group(state: State<'_, AppState>, from: String, to: Option<String>) -> CmdResult<()> {
+    let store = state.store.clone();
+    blocking(move || {
+        let to = clean_group(to);
+        for key in store.project_paths().map_err(err)? {
+            let path = Path::new(&key);
+            let mut settings = store.project(path).map_err(err)?;
+            if settings.group.as_deref() == Some(from.as_str()) {
+                settings.group = to.clone();
+                store.save_project(path, &settings).map_err(err)?;
+            }
+        }
+        Ok(())
     })
     .await
 }

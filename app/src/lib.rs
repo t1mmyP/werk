@@ -862,6 +862,7 @@ async fn save_project_settings(
         let settings = ProjectSettings {
             favorite: stored.favorite,
             archived: stored.archived,
+            group: stored.group,
             // Saving without an account is a deliberate choice: stop auto-assigning.
             system_defaults: account_id.is_none(),
             account_id,
@@ -1030,6 +1031,8 @@ pub fn run() {
             project::project_overview,
             project::setup_project,
             project::set_project_flags,
+            project::set_project_group,
+            project::rename_project_group,
             project::project_meta,
             project::save_project_meta,
             project::project_engine_status,

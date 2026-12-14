@@ -848,6 +848,10 @@ export const api = {
   /** Omitted flags stay as they are. */
   setProjectFlags: (path: string, flags: { favorite?: boolean; archived?: boolean }) =>
     invoke<void>("set_project_flags", { path, favorite: flags.favorite ?? null, archived: flags.archived ?? null }),
+  /** Puts a project into one of the user's own start-screen groups; null takes it out. */
+  setProjectGroup: (path: string, group: string | null) => invoke<void>("set_project_group", { path, group }),
+  /** Renames a group in every project; `to` null dissolves it. */
+  renameProjectGroup: (from: string, to: string | null) => invoke<void>("rename_project_group", { from, to }),
   projectMeta: () => invoke<ProjectMetaView>("project_meta"),
   saveProjectMeta: (meta: ProjectMeta) => invoke<void>("save_project_meta", { meta }),
   projectEngineStatus: () => invoke<EngineStatus>("project_engine_status"),
@@ -1079,6 +1083,10 @@ export interface ProjectOverview {
   error: string | null;
   favorite: boolean;
   archived: boolean;
+  /** The user's own start-screen group (a filter on the start screen). */
+  group: string | null;
+  /** The GitLab group (namespace) of the origin, e.g. `studio/clients`. */
+  hostGroup: { host: string; path: string } | null;
   /** The `origin` remote, else the first one. */
   origin: { name: string; url: string; host: string | null; repo: string | null } | null;
   /** The werk. account assigned to the project. */

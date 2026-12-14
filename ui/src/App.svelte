@@ -27,6 +27,7 @@
   import HomeView from "./lib/HomeView.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import ProjectSettingsView from "./lib/ProjectSettingsView.svelte";
+  import ProjectTabs, { type ProjectTab } from "./lib/ProjectTabs.svelte";
   import Icon from "./lib/Icon.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
@@ -155,6 +156,125 @@
     peekTimer = setTimeout(() => (sidebarPeek = false), 300);
   }
 
+  // ---- Project tabs ----------------------------------------------------------
+  // Every opened project gets a tab in the title bar. The host works on one
+  // repository at a time, so switching tabs re-opens that repository there and
+  // brings back what the tab showed (page, selected branch, last data) while
+  // fresh data loads.
+
+  type ProjectView = {
+    info: RepoInfo;
+    status: StatusEntry[];
+    branches: BranchInfo[];
+    rows: GraphRow[];
+    tags: TagInfo[];
+    stashes: StashInfo[];
+    remoteList: RemoteInfo[];
+    remotes: RemoteHost[];
+    projectAccount: Account | null;
+    displayName: string | null;
+    projectIcon: string | null;
+    releaseCount: number | null;
+    tab: typeof tab;
+    selectedBranch: string | null;
+  };
+
+  let openTabs = $state<ProjectTab[]>([]);
+  /** What each tab in the background showed, by `pathKey`. */
+  const parked = new Map<string, ProjectView>();
+  /** Bumped whenever the shown project changes, so late answers for the previous one are dropped. */
+  let viewGen = 0;
+
+  const activeTab = $derived(info ? (openTabs.find((t) => pathKey(t.path) === pathKey(info!.path))?.path ?? null) : null);
+
+  // The tab follows the project's display name and icon once they are loaded.
+  $effect(() => {
+    if (!info) return;
+    const key = pathKey(info.path);
+    const name = displayName || info.name;
+    const icon = projectIcon;
+    untrack(() => {
+      const t = openTabs.find((t) => pathKey(t.path) === key);
+      if (t && (t.name !== name || t.icon !== icon)) Object.assign(t, { name, icon });
+    });
+  });
+
+  /** Remembers what the shown project looks like, so its tab can come back to it. */
+  function park() {
+    if (!info) return;
+    parked.set(pathKey(info.path), {
+      info,
+      status,
+      branches,
+      rows,
+      tags,
+      stashes,
+      remoteList,
+      remotes,
+      projectAccount,
+      displayName,
+      projectIcon,
+      releaseCount,
+      tab,
+      selectedBranch,
+    });
+  }
+
+  function unpark(v: ProjectView) {
+    ({ status, branches, rows, tags, stashes, remoteList, remotes, projectAccount, displayName, projectIcon, releaseCount, tab, selectedBranch } = v);
+  }
+
+  /** Shows the project of an open tab. */
+  async function switchTo(path: string, keepCurrent = true) {
+    if (info && pathKey(info.path) === pathKey(path)) return;
+    if (keepCurrent) park();
+    error = null;
+    const gen = ++viewGen;
+    let fresh: RepoInfo;
+    try {
+      fresh = await api.openRepo(path);
+    } catch (e) {
+      if (gen === viewGen) showError(errorText(e));
+      return;
+    }
+    if (gen !== viewGen) return;
+    const before = parked.get(pathKey(path));
+    clearProject();
+    if (before) unpark(before);
+    info = fresh;
+    resetTrackerCounts(fresh.path);
+    loadCounts();
+    await Promise.all([refresh(), loadProjectMeta()]);
+  }
+
+  /** Back to the start screen; the open tabs stay. */
+  function goHome() {
+    park();
+    viewGen++;
+    clearProject();
+  }
+
+  function closeTab(path: string) {
+    const key = pathKey(path);
+    const i = openTabs.findIndex((t) => pathKey(t.path) === key);
+    if (i < 0) return;
+    openTabs.splice(i, 1);
+    parked.delete(key);
+    if (!info || pathKey(info.path) !== key) return;
+    // The shown project closed: go to its neighbour, or home after the last one.
+    const next = openTabs[i] ?? openTabs[i - 1];
+    if (next) switchTo(next.path, false);
+    else goHome();
+  }
+
+  /** Ctrl+Tab / Ctrl+Shift+Tab. */
+  function cycleTabs(step: number) {
+    if (!openTabs.length) return;
+    const i = activeTab ? openTabs.findIndex((t) => t.path === activeTab) : -1;
+    const next = openTabs[(i + step + openTabs.length) % openTabs.length];
+    switchTo(next.path);
+  }
+
   const current = $derived(branches.find((b) => b.isHead));
   const changeCount = $derived(status.length);
 
@@ -169,7 +289,11 @@
     window.addEventListener("focus", onFocus);
     // F5 re-reads the repository (the WebView would otherwise reload the page).
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "F5") {
+      if (e.key === "Tab" && e.ctrlKey && !e.altKey && !e.metaKey && openTabs.length) {
+        // Ctrl+Tab / Ctrl+Shift+Tab cycle through the open projects.
+        e.preventDefault();
+        cycleTabs(e.shiftKey ? -1 : 1);
+      } else if (e.key === "F5") {
         e.preventDefault();
         if (info) refresh();
       } else if (e.code === "KeyB" && info && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey) {
@@ -197,7 +321,7 @@
     const unCloned = onProjectCloned((path) => remember(path));
     const unOpen = onOpenProject((path) => openPath(path));
     const unFirstBoot = onShowFirstBoot(() => {
-      closeRepo();
+      goHome();
       firstBoot = true;
     });
     return () => {
@@ -448,6 +572,7 @@
       // dirty. Guess from the last status so the reads stay parallel, and ask
       // again only when that guess turned out wrong.
       const wasDirty = status.length > 0;
+      const gen = viewGen;
       const [i, s, b, l, t, st, rl, at] = await Promise.all([
         api.repoInfo(),
         api.status(),
@@ -458,6 +583,8 @@
         api.listRemotes().catch(() => []),
         assetsApi.testState().catch(() => null),
       ]);
+      // Another project was shown meanwhile: these answers are not for it.
+      if (gen !== viewGen) return;
       const dirty = s.length > 0;
       info = i;
       status = s;
@@ -466,7 +593,9 @@
       stashes = st;
       remoteList = rl;
       assetTest = at;
-      rows = dirty === wasDirty ? l : await api.log(undefined, dirty);
+      const log = dirty === wasDirty ? l : await api.log(undefined, dirty);
+      if (gen !== viewGen) return;
+      rows = log;
       assetReload++;
     } catch (e) {
       showError(errorText(e));
@@ -503,27 +632,42 @@
 
   /** Loads the project's account (header chip) and display name (sidebar). */
   async function loadProjectMeta() {
+    const gen = viewGen;
     try {
       const [view, accounts, meta] = await Promise.all([
         api.projectSettings(),
         api.listAccounts(),
         api.projectMeta().catch(() => null),
       ]);
+      if (gen !== viewGen) return;
       projectAccount = accounts.find((a) => a.id === view.settings.accountId) ?? null;
       remotes = view.remotes.map((r) => ({ ...r, icon: hostIcon(r.host, accounts) }));
       // .werk/project.toml wins; the local setting is the pre-.werk fallback.
       displayName = meta?.meta?.name ?? view.settings.displayName;
       projectIcon = meta?.iconPreview ?? null;
     } catch {
+      if (gen !== viewGen) return;
       projectAccount = null;
       remotes = [];
     }
   }
 
   async function openPath(path: string, init = false) {
+    // Already open in a tab: show that one.
+    const open = openTabs.find((t) => pathKey(t.path) === pathKey(path));
+    if (open && !init) return switchTo(open.path);
     error = null;
+    park();
+    const gen = ++viewGen;
     try {
-      info = init ? await api.initRepo(path) : await api.openRepo(path);
+      const fresh = init ? await api.initRepo(path) : await api.openRepo(path);
+      if (gen !== viewGen) return;
+      // The new tab goes right after the one that was shown.
+      const at = activeTab ? openTabs.findIndex((t) => t.path === activeTab) + 1 : openTabs.length;
+      clearProject();
+      info = fresh;
+      if (!openTabs.some((t) => pathKey(t.path) === pathKey(fresh.path)))
+        openTabs.splice(at, 0, { path: fresh.path, name: fresh.name, icon: null });
       remember(info.path);
       tab = "home";
       resetTrackerCounts(info.path);
@@ -563,7 +707,8 @@
     return done.state === "done";
   }
 
-  function closeRepo() {
+  /** Empties the project view (start screen); open tabs are not touched. */
+  function clearProject() {
     info = null;
     problem = null;
     reveal = null;
@@ -584,6 +729,7 @@
     projectIcon = null;
     resetTrackerCounts(null);
     releaseCount = null;
+    tab = "home";
   }
 
   /** Settings (incl. git accounts) live in their own window. */
@@ -615,8 +761,19 @@
   <NewProjectDialog onClose={() => (showNewProject = false)} onCreated={projectCreated} onAdded={remember} />
 {/if}
 
+{#snippet projectTabs()}
+  <ProjectTabs
+    tabs={openTabs}
+    active={activeTab}
+    onSelect={(p) => switchTo(p)}
+    onClose={closeTab}
+    onNew={info ? goHome : undefined}
+  />
+{/snippet}
+
 {#if !info}
   <StartScreen
+    tabs={openTabs.length ? projectTabs : undefined}
     {recent}
     {env}
     {error}
@@ -629,9 +786,9 @@
   />
 {:else}
   <div class="shell">
-    <TitleBar project={displayName || info.name} onHome={closeRepo} />
+    <TitleBar onHome={goHome} tabs={projectTabs} />
     <header use:dragRegion>
-      <button class="back" onclick={closeRepo} title="Back to all projects" aria-label="Back to all projects">
+      <button class="back" onclick={goHome} title="Back to all projects" aria-label="Back to all projects">
         <Icon name="back" size={17} />
       </button>
       <button
@@ -699,6 +856,8 @@
       <TestBanner test={assetTest} onEnded={refresh} onError={(m) => showError(m)} onOpen={() => (tab = "assets")} />
     {/if}
 
+    <!-- A fresh view per project, so no page carries state over from another tab. -->
+    {#key pathKey(info.path)}
     <div class="body">
       <div class="side-slot" class:collapsed={sidebarCollapsed}></div>
       <div
@@ -767,6 +926,7 @@
         {/if}
       </main>
     </div>
+    {/key}
 
     <StatusBar {info} {current} account={projectAccount} {activity} onAccount={() => (tab = "settings")} />
 
