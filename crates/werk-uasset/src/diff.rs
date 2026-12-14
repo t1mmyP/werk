@@ -244,7 +244,7 @@ mod tests {
             saved_by: None,
             file_version_ue4: 522,
             file_version_ue5: 1009,
-            objects: objects.iter().map(|(p, c)| Object { path: p.to_string(), class: c.to_string(), properties: None, tree: None, pins: None }).collect(),
+            objects: objects.iter().map(|(p, c)| Object { path: p.to_string(), class: c.to_string(), class_path: String::new(), properties: None, tree: None, pins: None }).collect(),
             references: refs.iter().map(|r| r.to_string()).collect(),
             material_parameters: None,
             graphs: Vec::new(),

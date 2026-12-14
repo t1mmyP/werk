@@ -36,6 +36,9 @@
   import TrackerView from "./lib/TrackerView.svelte";
   import { listTracker, resetTrackerCounts, setOpenCount, tracker, TRACKER_PAGE } from "./lib/trackerStore.svelte";
   import ReleasesView from "./lib/ReleasesView.svelte";
+  import AssetsView from "./lib/assets/AssetsView.svelte";
+  import TestBanner from "./lib/assets/TestBanner.svelte";
+  import { assetsApi, type AssetTestState } from "./lib/assetsApi";
   import TitleBar from "./lib/TitleBar.svelte";
   import { dragRegion, isMac } from "./lib/window";
   import { onSettingsChanged, onShowFirstBoot, settingsApi, type SettingsSection } from "./lib/settingsApi";
@@ -64,12 +67,16 @@
   const activeBranch = $derived(selectedBranch && branches.some((b) => b.name === selectedBranch) ? selectedBranch : null);
   /** The project's remotes with their host icon (history labels and header). */
   let remotes = $state<RemoteHost[]>([]);
-  let tab = $state<"home" | "changes" | "history" | "pulls" | "issues" | "releases" | "settings">("home");
+  let tab = $state<"home" | "changes" | "history" | "assets" | "pulls" | "issues" | "releases" | "settings">("home");
   /** Item to show when the Pull requests / Issues tab opens (-1: new item form). */
   let trackerOpen = $state<number | null>(null);
   /** Release to show when the Releases tab opens (NEW_RELEASE: new release form). */
   let releaseOpen = $state<string | null>(null);
   let showNewProject = $state(false);
+  /** The asset version being tested, shown in a bar on every tab. */
+  let assetTest = $state<AssetTestState | null>(null);
+  /** Bumped after every refresh so the Assets tab re-reads too. */
+  let assetReload = $state(0);
   let projectAccount = $state<Account | null>(null);
   let displayName = $state<string | null>(null);
   let projectIcon = $state<string | null>(null);
@@ -566,7 +573,7 @@
       // again only when that guess turned out wrong.
       const wasDirty = status.length > 0;
       const gen = viewGen;
-      const [i, s, b, l, t, st, rl] = await Promise.all([
+      const [i, s, b, l, t, st, rl, at] = await Promise.all([
         api.repoInfo(),
         api.status(),
         api.branches(),
@@ -574,6 +581,7 @@
         api.listTags().catch(() => []),
         api.stashList().catch(() => []),
         api.listRemotes().catch(() => []),
+        assetsApi.testState().catch(() => null),
       ]);
       // Another project was shown meanwhile: these answers are not for it.
       if (gen !== viewGen) return;
@@ -584,8 +592,11 @@
       tags = t;
       stashes = st;
       remoteList = rl;
+      assetTest = at;
       const log = dirty === wasDirty ? l : await api.log(undefined, dirty);
-      if (gen === viewGen) rows = log;
+      if (gen !== viewGen) return;
+      rows = log;
+      assetReload++;
     } catch (e) {
       showError(errorText(e));
     }
@@ -709,6 +720,7 @@
     tags = [];
     stashes = [];
     remoteList = [];
+    assetTest = null;
     pushing = null;
     historyFocus = null;
     projectAccount = null;
@@ -797,6 +809,7 @@
           { id: "home", label: "Home", icon: "home" },
           { id: "history", label: "History", icon: "history" },
           { id: "changes", label: "Changes", icon: "changes", count: changeCount },
+          { id: "assets", label: "Assets", icon: "layers" },
           { id: "pulls", label: "Pull requests", icon: "pr", count: countLabel(openCount("pull"), TRACKER_PAGE) },
           { id: "issues", label: "Issues", icon: "issue", count: countLabel(openCount("issue"), TRACKER_PAGE) },
           { id: "releases", label: "Releases", icon: "release", count: countLabel(releaseCount, 30) },
@@ -838,6 +851,10 @@
         <Icon name="settings" size={19} />
       </button>
     </header>
+
+    {#if assetTest}
+      <TestBanner test={assetTest} onEnded={refresh} onError={(m) => showError(m)} onOpen={() => (tab = "assets")} />
+    {/if}
 
     <!-- A fresh view per project, so no page carries state over from another tab. -->
     {#key pathKey(info.path)}
@@ -892,6 +909,8 @@
             onChanged={refresh}
             onError={showError}
           />
+        {:else if tab === "assets"}
+          <AssetsView {info} reload={assetReload} onChanged={refresh} />
         {:else if tab === "pulls"}
           <TrackerView kind="pull" {info} {branches} open={trackerOpen} onChanged={refresh} onManageAccounts={() => openSettings("accounts")} />
         {:else if tab === "releases"}

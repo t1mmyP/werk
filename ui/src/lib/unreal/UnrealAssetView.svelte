@@ -13,6 +13,7 @@
   } from "../api";
   import NodeGraph from "./NodeGraph.svelte";
   import ParamTable from "./ParamTable.svelte";
+  import SceneView from "./SceneView.svelte";
   import { swatch } from "./values";
 
   // Shows an Unreal asset (.uasset/.umap): editor thumbnail, asset class and
@@ -42,8 +43,8 @@
   let error = $state<string | null>(null);
   let shownPath: string | null = null;
   let showAll = $state(false);
-  /** Chosen tab; null picks the graph when it has changes, else the details. */
-  let tab = $state<"details" | "graph" | null>(null);
+  /** Chosen tab; null picks the scene of a level, the graph when it has changes, else the details. */
+  let tab = $state<"details" | "graph" | "scene" | null>(null);
 
   $effect(() => {
     const p = path;
@@ -89,7 +90,15 @@
   const graphData = $derived(
     graphs.find((g) => g.name === graphName) ?? graphs.find((g) => changesIn(g) && !single) ?? graphs[0] ?? null,
   );
-  const shownTab = $derived(graphData ? (tab ?? (graphChanges && !single ? "graph" : "details")) : "details");
+  /** Levels get a scene tab: the version shown is the newer one. */
+  const sceneSource = $derived(current?.assetClass === "World" ? (after ?? before) : null);
+  const shownTab = $derived.by(() => {
+    if (tab === "scene" && sceneSource) return "scene";
+    if (tab === "graph" && graphData) return "graph";
+    if (tab === "details") return "details";
+    if (sceneSource && single) return "scene";
+    return graphData && graphChanges && !single ? "graph" : "details";
+  });
   const parameterChanged = $derived(parameterRows.some((p) => p.status));
   /** Objects that exist in both versions and whose values changed. */
   const modifiedObjects = $derived(propertyChanges.filter((o) => !o.status));
@@ -136,15 +145,26 @@
   {:else if !data}
     <div class="empty dim">Reading asset…</div>
   {:else}
-    {#if graphData}
+    {#if graphData || sceneSource}
       <div class="tabs">
+        {#if sceneSource}
+          <button class="ghost tiny" class:active={shownTab === "scene"} onclick={() => (tab = "scene")}>
+            Scene{#if !single}<span class="dim"> · {after ? "after" : "before"}</span>{/if}
+          </button>
+        {/if}
         <button class="ghost tiny" class:active={shownTab === "details"} onclick={() => (tab = "details")}>Details</button>
-        <button class="ghost tiny" class:active={shownTab === "graph"} onclick={() => (tab = "graph")}>
-          Graph{#if graphChanges && !single}<span class="badge">{graphChanges}</span>{/if}
-        </button>
+        {#if graphData}
+          <button class="ghost tiny" class:active={shownTab === "graph"} onclick={() => (tab = "graph")}>
+            Graph{#if graphChanges && !single}<span class="badge">{graphChanges}</span>{/if}
+          </button>
+        {/if}
       </div>
     {/if}
-    {#if shownTab === "graph" && graphData}
+    {#if shownTab === "scene" && sceneSource}
+      <div class="graph-wrap scene-wrap">
+        <SceneView source={sceneSource} {reloadKey} />
+      </div>
+    {:else if shownTab === "graph" && graphData}
       {#if graphs.length > 1}
         <div class="graph-tabs">
           {#each graphs as g (g.name)}
@@ -383,6 +403,9 @@
   .graph-wrap {
     flex: 1;
     min-height: 0;
+  }
+  .scene-wrap {
+    display: flex;
   }
   .body {
     flex: 1;

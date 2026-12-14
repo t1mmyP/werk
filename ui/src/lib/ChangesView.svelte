@@ -18,6 +18,7 @@
   import Icon from "./Icon.svelte";
   import ImageCompare, { type Side } from "./preview/ImageCompare.svelte";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import UnityScenePreview from "./unity/UnityScenePreview.svelte";
   import ToeView from "./touchdesigner/ToeView.svelte";
   import type { AssetSource } from "./api";
   import { hasTextSource, previewKind } from "./preview/kinds";
@@ -465,6 +466,18 @@
     return { row: r, before, after };
   });
 
+  /** Unity scenes and prefabs: a scene view, with the text diff one click away. */
+  const unityCompare = $derived.by(() => {
+    const r = shownRow;
+    if (!r || previewKind(r.path) !== "unity") return null;
+    const isStaged = selList === "staged";
+    const src = (path: string, source: "head" | "index" | "workdir"): AssetSource => ({ kind: "working", path, source });
+    const isNew = r.kind === "added" || r.kind === "untracked";
+    const before = isNew ? null : src(r.oldPath ?? r.path, isStaged ? "head" : "index");
+    const after = r.kind === "deleted" ? null : src(r.path, isStaged ? "index" : "workdir");
+    return { row: r, before, after };
+  });
+
   // ---- Discard: asks first, unless "Don't ask again" was ticked once.
   const SKIP_DISCARD_CONFIRM_KEY = "werk.discard.skipConfirm";
   let confirmDiscard = $state<string[] | null>(null);
@@ -744,7 +757,7 @@
 {/snippet}
 
 {#snippet diffActions()}
-  {#if compare && hasTextSource(compare.row.path)}
+  {#if (compare && hasTextSource(compare.row.path)) || unityCompare}
     <div class="switch">
       <button class="ghost tiny" class:active={!showDiff} onclick={() => (showDiff = false)}>Preview</button>
       <button class="ghost tiny" class:active={showDiff} onclick={() => (showDiff = true)}>Diff</button>
@@ -892,7 +905,7 @@
             </button>
           {/if}
         </div>
-        {#if shownSides.mine && shownSides.theirs && !previewKind(shownConflict.path)}
+        {#if shownSides.mine && shownSides.theirs && (!previewKind(shownConflict.path) || previewKind(shownConflict.path) === "unity")}
           <div class="dim hint">
             Text files can also be fixed by hand: edit the parts between <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> and
             <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code>, then mark it as resolved.
@@ -900,7 +913,17 @@
         {/if}
       </div>
     {/if}
-    {#if unrealCompare && previewKind(unrealCompare.row.path) === "touchdesigner"}
+    {#if unityCompare && !showDiff}
+      <UnityScenePreview
+        path={unityCompare.row.path}
+        oldPath={unityCompare.row.oldPath}
+        kind={unityCompare.row.kind}
+        before={unityCompare.before}
+        after={unityCompare.after}
+        reloadKey={status}
+        actions={diffActions}
+      />
+    {:else if unrealCompare && previewKind(unrealCompare.row.path) === "touchdesigner"}
       <ToeView
         path={unrealCompare.row.path}
         oldPath={unrealCompare.row.oldPath}
@@ -929,7 +952,7 @@
         actions={diffActions}
       />
     {:else}
-      <DiffView {diff} loading={diffLoading} actions={compare ? diffActions : undefined} />
+      <DiffView {diff} loading={diffLoading} actions={compare || unityCompare ? diffActions : undefined} />
     {/if}
   </div>
 </div>

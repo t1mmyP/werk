@@ -21,6 +21,7 @@
   import { hasTextSource, previewKind } from "../lib/preview/kinds";
   import ToeView from "../lib/touchdesigner/ToeView.svelte";
   import UnrealAssetView from "../lib/unreal/UnrealAssetView.svelte";
+  import UnityScenePreview from "../lib/unity/UnityScenePreview.svelte";
   import WindowControls from "../lib/WindowControls.svelte";
   import { dragRegion, isMac } from "../lib/window";
 
@@ -125,7 +126,7 @@
 
   const assetSides = $derived.by(() => {
     const e = selected;
-    if (!e || (kind !== "unreal" && kind !== "touchdesigner")) return null;
+    if (!e || (kind !== "unreal" && kind !== "touchdesigner" && kind !== "unity")) return null;
     return {
       before: e.kind === "added" ? null : { kind: "commit" as const, id: `${e.commit.id}^`, path: beforePath },
       after: e.kind === "deleted" ? null : { kind: "commit" as const, id: e.commit.id, path: e.path },
@@ -268,14 +269,16 @@
       <div class="view">
         {#if mode === "file"}
           <FileContentView file={content} commitId={selected.commit.id} loading={contentLoading} />
+        {:else if assetSides && kind === "unity" && !showDiff}
+          <UnityScenePreview path={selected.path} oldPath={selected.oldPath} kind={selected.kind} before={assetSides.before} after={assetSides.after} actions={switcher} />
         {:else if assetSides && kind === "touchdesigner"}
           <ToeView path={selected.path} oldPath={selected.oldPath} kind={selected.kind} before={assetSides.before} after={assetSides.after} />
-        {:else if assetSides}
+        {:else if assetSides && kind === "unreal"}
           <UnrealAssetView path={selected.path} oldPath={selected.oldPath} kind={selected.kind} before={assetSides.before} after={assetSides.after} />
         {:else if compare && !showDiff}
           <ImageCompare path={selected.path} oldPath={selected.oldPath} kind={selected.kind} before={compare.before} after={compare.after} actions={switcher} />
         {:else}
-          <DiffView {diff} loading={diffLoading} actions={compare ? switcher : undefined} />
+          <DiffView {diff} loading={diffLoading} actions={compare || kind === "unity" ? switcher : undefined} />
         {/if}
       </div>
     {:else if !loading}

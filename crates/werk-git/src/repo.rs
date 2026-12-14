@@ -20,8 +20,8 @@ const MAX_PREVIEW_BYTES: u64 = 512 * 1024 * 1024;
 /// `Repo` is cheap to open; callers may open one per operation instead of
 /// sharing it across threads (`git2::Repository` is `Send` but not `Sync`).
 pub struct Repo {
-    inner: Repository,
-    workdir: PathBuf,
+    pub(crate) inner: Repository,
+    pub(crate) workdir: PathBuf,
     auth: GitAuth,
 }
 
@@ -278,7 +278,7 @@ impl Repo {
 
     /// Commits on local branches (or HEAD) that no remote-tracking branch has.
     /// Empty when the repository has no remote at all: there is nowhere to push.
-    fn unpushed(&self) -> Result<HashSet<Oid>> {
+    pub(crate) fn unpushed(&self) -> Result<HashSet<Oid>> {
         let repo = &self.inner;
         if repo.remotes()?.is_empty() {
             return Ok(HashSet::new());
@@ -290,7 +290,7 @@ impl Repo {
         Ok(walk.filter_map(|o| o.ok()).collect())
     }
 
-    fn ref_labels(&self) -> Result<HashMap<Oid, Vec<RefLabel>>> {
+    pub(crate) fn ref_labels(&self) -> Result<HashMap<Oid, Vec<RefLabel>>> {
         let mut map: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
         let head = self.inner.head().ok().and_then(|h| h.name().map(String::from));
         for r in self.inner.references()? {
@@ -318,7 +318,7 @@ impl Repo {
         Ok(map)
     }
 
-    fn commit_info(&self, commit: &git2::Commit, labels: &HashMap<Oid, Vec<RefLabel>>) -> CommitInfo {
+    pub(crate) fn commit_info(&self, commit: &git2::Commit, labels: &HashMap<Oid, Vec<RefLabel>>) -> CommitInfo {
         let sig = |s: git2::Signature| Signature {
             name: s.name().unwrap_or_default().to_string(),
             email: s.email().unwrap_or_default().to_string(),
@@ -372,7 +372,7 @@ impl Repo {
     }
 
     /// A commit by id or any revision (`HEAD`, a branch name, ...).
-    fn resolve_commit(&self, rev: &str) -> Result<git2::Commit<'_>> {
+    pub(crate) fn resolve_commit(&self, rev: &str) -> Result<git2::Commit<'_>> {
         Ok(self.inner.revparse_single(rev)?.peel_to_commit()?)
     }
 
@@ -549,7 +549,7 @@ impl Repo {
     }
 
     /// The remote tags are pushed to: `origin`, else the first one.
-    fn default_remote(&self) -> Result<String> {
+    pub(crate) fn default_remote(&self) -> Result<String> {
         let remotes = self.inner.remotes()?;
         let names: Vec<&str> = remotes.iter().flatten().collect();
         names

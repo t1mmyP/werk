@@ -13,6 +13,7 @@ mod pins;
 mod package;
 mod props;
 mod reader;
+mod scene;
 mod thumbnail;
 
 use serde::Serialize;
@@ -21,6 +22,7 @@ pub use diff::{compare, AssetDiff, Change, ChangeStatus, ObjectPropertyChanges, 
 pub use graph::{DiffLink, DiffNode, Graph, GraphDiff, Link, Node, NodeKind, Pin};
 pub use material::{MaterialParameter, ParameterKind};
 pub use package::Summary;
+pub use scene::{mesh_bounds, Actor, Bounds, Category, Component, Scene, Shape};
 pub use thumbnail::{ImageFormat, Thumbnail};
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +47,10 @@ pub struct Object {
     pub path: String,
     /// Class name without package, e.g. `K2Node_CallFunction`.
     pub class: String,
+    /// Full path of the class, e.g. `/Script/Engine.StaticMeshActor` or
+    /// `/Game/BP_Door.BP_Door_C` for a Blueprint class.
+    #[serde(skip)]
+    pub(crate) class_path: String,
     /// Tagged properties flattened to `(path, value)`, e.g.
     /// `("ScalarParameterValues[0].ParameterValue", "0.65")`.
     /// `None` when they could not be read.
@@ -142,6 +148,7 @@ pub fn read(data: &[u8]) -> Result<AssetInfo> {
             Object {
                 path: res.path(i as i32 + 1),
                 class: res.name(e.class).unwrap_or("Class").to_string(),
+                class_path: res.path(e.class),
                 properties,
                 tree,
                 pins,
@@ -226,6 +233,44 @@ fn main_export(exports: &[objects::Export]) -> Option<usize> {
             .iter()
             .position(|e| e.outer == 0 && !e.name.starts_with("Default__") && e.serial_size > 0)
     })
+}
+
+/// The packages a package depends on, read from its header only (much cheaper
+/// than [`read`], which also reads every object's properties).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageReferences {
+    /// Hard references from the import table (`/Game/…`, `/Script/Engine`, …), sorted.
+    pub hard: Vec<String>,
+    /// Soft references (`TSoftObjectPtr`, level references), as package names, sorted.
+    pub soft: Vec<String>,
+}
+
+pub fn references(data: &[u8]) -> Result<PackageReferences> {
+    let summary = Summary::read(data)?;
+    let names = objects::Names::read(data, &summary)?;
+    let imports = objects::read_imports(data, &summary, &names)?;
+    let mut hard: Vec<String> =
+        imports.iter().filter(|i| i.outer == 0 && i.class_name == "Package").map(|i| i.name.clone()).collect();
+    hard.sort();
+    hard.dedup();
+    let mut soft: Vec<String> = props::read_soft_paths(data, &summary, &names)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.split(['.', ':']).next().unwrap_or_default().to_string())
+        .filter(|p| p.starts_with('/') && !hard.contains(p))
+        .collect();
+    soft.sort();
+    soft.dedup();
+    Ok(PackageReferences { hard, soft })
+}
+
+/// The editor thumbnails of a package, read from the header only (the
+/// thumbnail table lies before the export data, so the first megabytes of a
+/// big package are enough).
+pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
+    let summary = Summary::read(data)?;
+    thumbnail::read(data, summary.thumbnail_offset)
 }
 
 /// Debugging aid: names, and every export with its class and raw serialized bytes.

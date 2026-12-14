@@ -30,6 +30,7 @@
   import FileTree from "./FileTree.svelte";
   import { previewKind } from "./preview/kinds";
   import UnrealAssetView from "./unreal/UnrealAssetView.svelte";
+  import UnityScenePreview from "./unity/UnityScenePreview.svelte";
   import ToeView from "./touchdesigner/ToeView.svelte";
   import Icon from "./Icon.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
@@ -351,6 +352,14 @@
       : null,
   );
 
+  /** The selected changed file, when it is a Unity scene or prefab (a scene view, or its text diff). */
+  const unityFile = $derived(
+    selectedFile && previewKind(selectedFile) === "unity"
+      ? (details?.files.find((f) => f.path === selectedFile) ?? null)
+      : null,
+  );
+  let showUnityDiff = $state(false);
+
   async function selectFile(path: string) {
     if (!selectedId) return;
     selectedFile = path;
@@ -580,6 +589,13 @@
     }
   }
 </script>
+
+{#snippet unitySwitch()}
+  <div class="switch">
+    <button class="ghost tiny" class:active={!showUnityDiff} onclick={() => (showUnityDiff = false)}>Preview</button>
+    <button class="ghost tiny" class:active={showUnityDiff} onclick={() => (showUnityDiff = true)}>Diff</button>
+  </div>
+{/snippet}
 
 {#snippet label(l: Label, onBranch: boolean)}
   {#if l.kind === "branch"}
@@ -929,8 +945,17 @@
                 before={unrealFile.kind === "added" ? null : { kind: "commit", id: `${selectedId}^`, path: unrealFile.oldPath ?? unrealFile.path }}
                 after={unrealFile.kind === "deleted" ? null : { kind: "commit", id: selectedId, path: unrealFile.path }}
               />
+            {:else if details && unityFile && selectedId && !showUnityDiff}
+              <UnityScenePreview
+                path={unityFile.path}
+                oldPath={unityFile.oldPath}
+                kind={unityFile.kind}
+                before={unityFile.kind === "added" ? null : { kind: "commit", id: `${selectedId}^`, path: unityFile.oldPath ?? unityFile.path }}
+                after={unityFile.kind === "deleted" ? null : { kind: "commit", id: selectedId, path: unityFile.path }}
+                actions={unitySwitch}
+              />
             {:else if details}
-              <DiffView {diff} loading={diffLoading} />
+              <DiffView {diff} loading={diffLoading} actions={unityFile ? unitySwitch : undefined} />
             {:else}
               <div class="dim empty">
                 Select a commit, or browse the project in <button class="link" onclick={() => setMode("tree")}>All files</button>
@@ -946,6 +971,14 @@
 </div>
 
 <style>
+  .switch {
+    display: flex;
+    gap: 2px;
+  }
+  .switch .active {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
   .warn-note {
     color: var(--modified) !important;
   }

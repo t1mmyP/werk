@@ -178,6 +178,84 @@ export type AssetSource =
   | { kind: "working"; path: string; source: "head" | "index" | "workdir" }
   | { kind: "commit"; id: string; path: string };
 
+// ---- Unreal levels (.umap), read by werk-uasset; Unity scenes and prefabs
+// (.unity, .prefab), read by werk-unity, come in the same shape (Unreal axes
+// and centimetres) with a few extras.
+
+export type SceneCategory =
+  | "geometry"
+  | "character"
+  | "light"
+  | "camera"
+  | "effect"
+  | "audio"
+  | "volume"
+  | "gameplay"
+  | "environment"
+  | "brush"
+  | "group"
+  | "other"
+  | "internal";
+
+export type SceneShape =
+  | { kind: "box"; extent: Vec3 }
+  | { kind: "sphere"; radius: number }
+  | { kind: "capsule"; radius: number; halfHeight: number };
+
+/** Unreal units: centimetres, X forward, Y right, Z up. */
+export type Vec3 = [number, number, number];
+
+export interface SceneComponent {
+  id: string;
+  name: string;
+  class: string;
+  /** Component this one is attached to; null for the root. */
+  parent: string | null;
+  location: Vec3;
+  /** Pitch, yaw, roll in degrees. */
+  rotation: Vec3;
+  scale: Vec3;
+  /** Mesh object path, e.g. `/Game/Props/SM_Chair.SM_Chair`. */
+  mesh: string | null;
+  /** Override materials by slot; null keeps the mesh's own. */
+  materials: (string | null)[];
+  shape: SceneShape | null;
+  visible: boolean;
+}
+
+export interface SceneActor {
+  id: string;
+  /** Name as the outliner shows it. */
+  name: string;
+  class: string;
+  /** Package of the Blueprint this actor is an instance of. */
+  blueprint: string | null;
+  category: SceneCategory;
+  folder: string | null;
+  hidden: boolean;
+  /** False for sky spheres and the like, which should not decide the view. */
+  inBounds: boolean;
+  root: string | null;
+  components: SceneComponent[];
+}
+
+export interface SceneData {
+  scene: { actors: SceneActor[]; blueprints: string[] } | null;
+  /** Mesh bounds by mesh object path, in the mesh's own space. */
+  bounds: Record<string, { origin: Vec3; extent: Vec3 }>;
+  /** Editor thumbnails (data URLs): meshes and materials by object path, Blueprints by package. */
+  thumbnails: Record<string, string>;
+  /** Packages that could not be read, with the reason. */
+  missing: Record<string, string>;
+  error: string | null;
+  /** Unity scenes say so; Unreal levels leave it out. */
+  engine?: "unity";
+  /** Unity: model files used as meshes, with their import scale; their bounds are measured here. */
+  models?: Record<string, { globalScale: number; useFileScale: boolean }>;
+  /** Unity: the transforms as Unity shows them (metres, Euler degrees), by component id. */
+  local?: Record<string, { position: Vec3; rotation: Vec3; scale: Vec3 }>;
+}
+
 // ---- TouchDesigner (.toe / .tox), read by werk-toe
 
 export type ToeStatus = "added" | "removed" | "changed";
@@ -642,10 +720,14 @@ export const api = {
     invoke<ArrayBuffer>("commit_file_bytes", { id, path, repo: boundRepo }),
   /** A working-copy file as of the last commit, the index (staged) or on disk. */
   workingFileBytes: (path: string, source: "head" | "index" | "workdir") =>
-    invoke<ArrayBuffer>("working_file_bytes", { path, source }),
+    invoke<ArrayBuffer>("working_file_bytes", { path, source, repo: boundRepo }),
   /** Reads up to two versions of an Unreal asset; a null side did not exist. */
   unrealAsset: (before: AssetSource | null, after: AssetSource | null) =>
     invoke<AssetCompare>("unreal_asset", { before, after, repo: boundRepo }),
+  /** Actors of an Unreal level with the bounds of the meshes they use. */
+  unrealScene: (source: AssetSource) => invoke<SceneData>("unreal_scene", { source, repo: boundRepo }),
+  /** Objects of a Unity scene or prefab, in the same shape as an Unreal level. */
+  unityScene: (source: AssetSource) => invoke<SceneData>("unity_scene", { source, repo: boundRepo }),
   /** Reads up to two versions of a TouchDesigner .toe/.tox; a null side did not exist. */
   touchdesignerFile: (before: AssetSource | null, after: AssetSource | null) =>
     invoke<ToeCompare>("touchdesigner_file", { before, after, repo: boundRepo }),

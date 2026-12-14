@@ -142,6 +142,7 @@ mod tests {
         Object {
             path: "MI".into(),
             class: class.into(),
+            class_path: String::new(),
             properties: Some(props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()),
             tree: None,
             pins: None,

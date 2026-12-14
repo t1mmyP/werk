@@ -165,7 +165,7 @@ impl GitCli {
 
     /// Runs a command that takes pathspecs, passing them NUL-separated on stdin
     /// so we never hit the command-line length limit on Windows.
-    fn run_with_paths(&self, args: &[&str], paths: &[String]) -> Result<String> {
+    pub(crate) fn run_with_paths(&self, args: &[&str], paths: &[String]) -> Result<String> {
         let mut input = Vec::new();
         for p in paths {
             input.extend_from_slice(p.as_bytes());

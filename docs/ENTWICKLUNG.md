@@ -27,7 +27,8 @@ crates/werk-git/        Git-Kern (UI-unabhängig, testbar)
   diff.rs               Diff → serialisierbare Hunks/Zeilen
 crates/werk-accounts/   Git-Accounts, Tokens im Schlüsselbund, Hosting-APIs
 crates/werk-settings/   Programme, Templates, Defaults, Scaffolding
-crates/werk-project/    Projekt-Metadaten im Repo (.werk/)
+crates/werk-project/    Projekt-Metadaten im Repo (.werk/), Asset-Manifeste (.werk/assets/)
+crates/werk-assets/     Assets: Versionen (refs/werk/assets/…), Testen/Überschreiben
 app/                    Tauri-2-Shell: stellt den Kern dem UI als Commands bereit
 ui/                     Svelte-5-Frontend (TypeScript, Vite)
 ```

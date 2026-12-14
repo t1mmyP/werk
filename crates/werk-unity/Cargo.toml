@@ -1,0 +1,12 @@
+[package]
+name = "werk-unity"
+description = "Reads Unity project files for werk. — .meta GUIDs, references in YAML assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

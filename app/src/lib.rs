@@ -3,6 +3,7 @@
 //! Every command runs on a blocking worker thread so that slow git operations
 //! (large status scans, network fetches) never freeze the window.
 
+mod assets;
 mod clone;
 mod editor;
 mod file_history;
@@ -15,6 +16,7 @@ mod team;
 mod terminal;
 mod tracker;
 mod touchdesigner;
+mod unity;
 mod unreal;
 mod updater;
 
@@ -368,8 +370,9 @@ async fn working_file_bytes(
     state: State<'_, AppState>,
     path: String,
     source: String,
+    repo: Option<String>,
 ) -> CmdResult<tauri::ipc::Response> {
-    let bytes = with_repo(state, move |r| r.working_file_bytes(&path, &source)).await?;
+    let bytes = with_repo_at(state, repo, move |r| r.working_file_bytes(&path, &source)).await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -978,6 +981,30 @@ pub fn run() {
             project_settings,
             save_project_settings,
             unreal::unreal_asset,
+            unreal::unreal_scene,
+            unity::unity_scene,
+            assets::assets_list,
+            assets::asset_detail,
+            assets::asset_preview_members,
+            assets::asset_dependencies,
+            assets::asset_browse_dir,
+            assets::asset_file_picture,
+            assets::asset_remote_host,
+            assets::asset_create,
+            assets::asset_update,
+            assets::asset_delete,
+            assets::asset_publish,
+            assets::asset_sync,
+            assets::asset_restore,
+            assets::asset_test_state,
+            assets::asset_test_keep,
+            assets::asset_test_discard,
+            assets::asset_member_path,
+            assets::asset_thumbnail,
+            assets::asset_thumbnail_auto,
+            assets::asset_image_file,
+            assets::asset_clipboard_image,
+            assets::open_asset_window,
             touchdesigner::touchdesigner_file,
             home::project_readme,
             home::readme_image,
