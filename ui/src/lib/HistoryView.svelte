@@ -77,6 +77,13 @@
   const commitRows = $derived(rows.filter((r) => r.commit.id !== WORKTREE_ID));
   const headIndex = $derived(rows.findIndex((r) => r.commit.id === headId));
   const hasWorktreeRow = $derived(rows[0]?.commit.id === WORKTREE_ID);
+  /**
+   * Rows listed above HEAD are commits the checkout does not contain yet (the
+   * order is topological, so none of them is an ancestor of HEAD): newer work
+   * upstream or on other branches. They are drawn lighter so it is obvious
+   * that HEAD lags behind.
+   */
+  const isAhead = (i: number) => headIndex > 0 && i < headIndex && rows[i].commit.id !== WORKTREE_ID;
 
   /**
    * Rows the dashed "Uncommitted changes" → HEAD link passes through. It runs in
@@ -750,6 +757,7 @@
           class:unpushed={!row.commit.pushed}
           class:is-head={row.commit.id === headId}
           class:dimmed={highlight && !highlight.commits.has(row.commit.id)}
+          class:ahead={!highlight && isAhead(i)}
           role="option"
           aria-selected={row.commit.id === selectedId}
           tabindex="-1"
@@ -1096,6 +1104,26 @@
   .row.dimmed .text {
     color: var(--text-dim);
     font-weight: 400;
+  }
+  /* Commits newer than HEAD that the checkout does not have yet: lighter grey. */
+  .row.ahead .text {
+    color: var(--text-dim);
+    font-weight: 400;
+  }
+  .row.ahead .text,
+  .row.ahead .author,
+  .row.ahead .date,
+  .row.ahead .sha,
+  .row.ahead .push-dot,
+  .row.ahead :global(.graph) {
+    opacity: 0.5;
+  }
+  .row.ahead .summary :global(.ref) {
+    opacity: 0.7;
+  }
+  .row.ahead:hover .text,
+  .row.ahead.selected .text {
+    opacity: 0.8;
   }
   .row.worktree .text {
     font-style: italic;
