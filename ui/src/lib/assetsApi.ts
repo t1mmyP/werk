@@ -59,6 +59,7 @@ export interface AssetList {
 }
 
 export interface MemberPreview {
+  /** Files as shown: a Unity `.meta` file counts with its file. */
   count: number;
   paths: string[];
 }

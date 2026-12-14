@@ -61,6 +61,31 @@ export function dirName(path: string): string {
   return i < 0 ? "" : path.slice(0, i);
 }
 
+/** Unity: what a `.meta` file belongs to (`Rock.fbx.meta` → `Rock.fbx`, `Props.meta` → the folder `Props`). */
+export function metaTarget(path: string): string | null {
+  return path.endsWith(".meta") && !path.endsWith("/.meta") && path !== ".meta" ? path.slice(0, -".meta".length) : null;
+}
+
+/**
+ * Unity `.meta` files folded into what they belong to, so a file and its
+ * `.meta` show as one: a file's `.meta` goes into `meta` (file → its `.meta`),
+ * a folder's `.meta` is left out when files inside that folder are listed. A
+ * `.meta` whose file is not in the list stays a file of its own.
+ */
+export function foldMeta(paths: string[]): { files: string[]; meta: Map<string, string> } {
+  const listed = new Set(paths);
+  const dirs = new Set<string>();
+  for (const p of paths) for (let d = dirName(p); d && !dirs.has(d); d = dirName(d)) dirs.add(d);
+  const files: string[] = [];
+  const meta = new Map<string, string>();
+  for (const p of paths) {
+    const target = metaTarget(p);
+    if (target && listed.has(target)) meta.set(target, p);
+    else if (!target || !dirs.has(target)) files.push(p);
+  }
+  return { files, meta };
+}
+
 /** The folder all paths share ("" if none). */
 export function commonDir(paths: string[]): string {
   if (!paths.length) return "";

@@ -95,8 +95,10 @@ pub struct AssetDetail {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberPreview {
+    /// Files as the UI shows them: a Unity `.meta` file counts as part of the
+    /// file (or folder) it belongs to when that is covered too.
     pub count: usize,
-    /// The first files (sorted).
+    /// The first files (sorted), `.meta` files included.
     pub paths: Vec<String>,
 }
 
@@ -266,7 +268,28 @@ const DETAIL_LIMIT: usize = 5000;
 
 fn preview(repo: &Repo, members: &MemberSet, limit: usize) -> Result<MemberPreview> {
     let paths = repo.member_paths_working(members)?;
-    Ok(MemberPreview { count: paths.len(), paths: paths.into_keys().take(limit).collect() })
+    let count = shown_count(paths.keys());
+    Ok(MemberPreview { count, paths: paths.into_keys().take(limit).collect() })
+}
+
+/// How many files there are when each Unity `.meta` file goes with the file or
+/// folder it belongs to (`Rock.fbx.meta` with `Rock.fbx`, `Props.meta` with
+/// the files in `Props/`). A `.meta` whose file is missing counts on its own.
+fn shown_count<'a>(paths: impl Iterator<Item = &'a String> + Clone) -> usize {
+    let listed: BTreeSet<&str> = paths.clone().map(String::as_str).collect();
+    let mut dirs: BTreeSet<&str> = BTreeSet::new();
+    for p in &listed {
+        let mut d = *p;
+        while let Some((parent, _)) = d.rsplit_once('/') {
+            if !dirs.insert(parent) {
+                break;
+            }
+            d = parent;
+        }
+    }
+    paths
+        .filter(|p| !werk_unity::meta_target(p).is_some_and(|t| listed.contains(t) || dirs.contains(t)))
+        .count()
 }
 
 /// Which files `members` would cover in the working copy (while editing).
@@ -654,3 +677,22 @@ pub fn manifest_of(repo: &Repo, id: &str) -> Result<AssetManifest> {
     Ok(find(repo, id)?.manifest)
 }
 
+
+#[cfg(test)]
+mod meta_count {
+    #[test]
+    fn meta_files_count_with_their_file() {
+        let paths: Vec<String> = [
+            "A/Props.meta",
+            "A/Props/Rock.fbx",
+            "A/Props/Rock.fbx.meta",
+            "A/Props/M.mat",
+            "A/Props/M.mat.meta",
+            "A/Props/Gone.png.meta",
+        ]
+        .map(String::from)
+        .into();
+        // Rock.fbx, M.mat and the orphaned Gone.png.meta.
+        assert_eq!(super::shown_count(paths.iter()), 3);
+    }
+}

@@ -11,7 +11,8 @@
   // a folder tree with checkboxes on the left, a preview of the file (or the
   // contents of the folder) on the right. Folders are stored as `folder/**`,
   // so files added there later belong to the asset too. Entries that are
-  // other patterns (`*.fbx`, …) are kept as they are.
+  // other patterns (`*.fbx`, …) are kept as they are. Unity `.meta` files are
+  // not listed next to their file: they always belong to the asset with it.
   let {
     title = "Choose files",
     members,
@@ -72,12 +73,23 @@
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
+  /** A folder's entries without the `.meta` files of entries next to them. */
+  function withoutMeta(list: BrowseEntry[]): BrowseEntry[] {
+    const names = new Set(list.map((e) => e.name));
+    return list.filter((e) => !(e.name.endsWith(".meta") && names.has(e.name.slice(0, -".meta".length))));
+  }
+  /** Entries whose `.meta` file is next to them. */
+  function hasMeta(e: BrowseEntry): boolean {
+    const dir = e.path.includes("/") ? e.path.slice(0, e.path.lastIndexOf("/")) : "";
+    return !!children.get(dir)?.some((s) => s.name === `${e.name}.meta`);
+  }
+
   type Row = { entry: BrowseEntry; depth: number };
   const rows = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     const out: Row[] = [];
     const walk = (dir: string, depth: number) => {
-      for (const entry of children.get(dir) ?? []) {
+      for (const entry of withoutMeta(children.get(dir) ?? [])) {
         if (entry.ignored && !showIgnored) continue;
         const open = entry.dir && expanded.has(entry.path);
         if (!q || entry.dir || entry.name.toLowerCase().includes(q)) out.push({ entry, depth });
@@ -172,7 +184,9 @@
     return () => clearTimeout(timer);
   });
 
-  const folderFiles = $derived(focus?.dir ? (children.get(focus.path) ?? []).filter((e) => showIgnored || !e.ignored) : []);
+  const folderFiles = $derived(
+    focus?.dir ? withoutMeta(children.get(focus.path) ?? []).filter((e) => showIgnored || !e.ignored) : [],
+  );
   const crumbs = $derived(focus ? focus.path.split("/") : []);
 </script>
 
@@ -231,6 +245,7 @@
               <FileThumb path={e.path} size={18} picture={false} />
             {/if}
             <span class="name">{e.name}</span>
+            {#if !e.dir && hasMeta(e)}<span class="metatag" title="Comes with its Unity settings file {e.name}.meta">+ .meta</span>{/if}
             {#if !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
           </div>
         {:else}
@@ -304,6 +319,14 @@
 </div>
 
 <style>
+  .metatag {
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 10px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
   .backdrop {
     position: fixed;
     inset: 0;

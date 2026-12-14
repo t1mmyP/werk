@@ -68,7 +68,9 @@ fn create_rename_publish_test_and_overwrite() {
     assert!(!root.join(".werk/assets/hero.toml").exists());
     let d = werk_assets::detail(&repo, &hero.id).unwrap();
     assert_eq!(d.versions[1].asset_name.as_deref(), Some("Hero"), "name at that time");
-    assert_eq!(d.files.count, 3);
+    // Hero.prefab (its .meta counts with it) and hero.blend.
+    assert_eq!(d.files.count, 2);
+    assert_eq!(d.files.paths.len(), 3);
     assert!(!d.asset.changed_since_latest);
 
     // Test v001 with a local edit in the way: stash it, then discard the test.

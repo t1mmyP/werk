@@ -2,10 +2,21 @@
   import Icon from "../Icon.svelte";
   import FileThumb from "./FileThumb.svelte";
   import WorkingFilePreview from "./WorkingFilePreview.svelte";
-  import { baseName, CATEGORY_COLOR, CATEGORY_LABEL, categoryOf, commonDir, dirName, type FileCategory } from "./files";
+  import {
+    baseName,
+    CATEGORY_COLOR,
+    CATEGORY_LABEL,
+    categoryOf,
+    commonDir,
+    dirName,
+    foldMeta,
+    metaTarget,
+    type FileCategory,
+  } from "./files";
 
   // The files of an asset: as cards grouped by folder, as a list, or in the
   // preview mode (file strip on the left, the file's preview on the right).
+  // Unity `.meta` files are shown as part of their file, not on their own.
   let {
     paths,
     count,
@@ -15,7 +26,7 @@
     reloadKey,
   }: {
     paths: string[];
-    /** All files; `paths` may be cut off. */
+    /** All files, a `.meta` counted with its file; `paths` may be cut off. */
     count: number;
     dirty: string[];
     mode?: "grid" | "list" | "preview";
@@ -27,18 +38,22 @@
   let filter = $state("");
   let category = $state<FileCategory | null>(null);
 
-  const root = $derived(commonDir(paths));
+  const folded = $derived(foldMeta(paths));
+  /** The files as shown: without the `.meta` files that belong to one of them. */
+  const files = $derived(folded.files);
+  const root = $derived(commonDir(files));
   const rel = (p: string) => (root ? p.slice(root.length + 1) : p);
   /** A file's folder below the common root ("" for the root itself). */
   const relDir = (p: string) => {
     const d = dirName(p);
     return !root ? d : d === root ? "" : d.slice(root.length + 1);
   };
-  const dirtySet = $derived(new Set(dirty));
+  /** Changed files; a file counts as changed when its `.meta` changed. */
+  const dirtySet = $derived(new Set([...dirty, ...dirty.map(metaTarget).filter((t): t is string => !!t)]));
 
   const categories = $derived.by(() => {
     const m = new Map<FileCategory, number>();
-    for (const p of paths) {
+    for (const p of files) {
       const c = categoryOf(p);
       m.set(c, (m.get(c) ?? 0) + 1);
     }
@@ -47,7 +62,7 @@
 
   const shown = $derived.by(() => {
     const q = filter.trim().toLowerCase();
-    return paths.filter((p) => (!category || categoryOf(p) === category) && (!q || rel(p).toLowerCase().includes(q)));
+    return files.filter((p) => (!category || categoryOf(p) === category) && (!q || rel(p).toLowerCase().includes(q)));
   });
 
   /** Files grouped by their folder below the common root. */
@@ -66,7 +81,8 @@
   }
 
   $effect(() => {
-    if (mode === "preview" && (!focus || !paths.includes(focus))) focus = shown[0] ?? null;
+    if (focus && folded.meta.has(metaTarget(focus) ?? "")) focus = metaTarget(focus);
+    if (mode === "preview" && (!focus || !files.includes(focus))) focus = shown[0] ?? null;
   });
 
   let stripEl = $state<HTMLElement>();
@@ -88,7 +104,7 @@
       <input bind:value={filter} placeholder="Filter files" spellcheck="false" />
     </label>
     <div class="cats">
-      <button class="cat" class:on={!category} onclick={() => (category = null)}>All <span>{paths.length}</span></button>
+      <button class="cat" class:on={!category} onclick={() => (category = null)}>All <span>{files.length}</span></button>
       {#each categories as [c, n] (c)}
         <button class="cat" class:on={category === c} style:--c={CATEGORY_COLOR[c]} onclick={() => (category = category === c ? null : c)}>
           <i></i>{CATEGORY_LABEL[c]} <span>{n}</span>
@@ -130,7 +146,7 @@
         {@const c = categoryOf(p)}
         <button class="lrow" title={p} onclick={() => show(p)}>
           <FileThumb path={p} size={28} />
-          <span class="lname">{baseName(p)}{#if dirtySet.has(p)}<span class="dot inline" title="Unsaved changes"></span>{/if}</span>
+          <span class="lname">{baseName(p)}{@render metaTag(p)}{#if dirtySet.has(p)}<span class="dot inline" title="Unsaved changes"></span>{/if}</span>
           <span class="ldir">{relDir(p)}</span>
           <span class="lkind" style:--c={CATEGORY_COLOR[c]}><i></i>{CATEGORY_LABEL[c]}</span>
         </button>
@@ -157,6 +173,7 @@
         {#if focus}
           <div class="stage-head">
             <span class="sp" title={focus}>{rel(focus)}</span>
+            {@render metaTag(focus)}
             {#if dirtySet.has(focus)}<span class="mod">unsaved changes</span>{/if}
           </div>
           {#key focus}
@@ -168,12 +185,25 @@
       </div>
     </div>
   {/if}
-  {#if count > paths.length}
-    <p class="more dim">Showing {paths.length.toLocaleString()} of {count.toLocaleString()} files.</p>
+  {#if count > files.length}
+    <p class="more dim">Showing {files.length.toLocaleString()} of {count.toLocaleString()} files.</p>
   {/if}
 </div>
 
+{#snippet metaTag(p: string)}
+  {#if folded.meta.has(p)}<span class="metatag" title="With its Unity settings file {baseName(folded.meta.get(p)!)}">+ .meta</span>{/if}
+{/snippet}
+
 <style>
+  .metatag {
+    margin-left: 6px;
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 10px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
   .files {
     display: flex;
     flex-direction: column;
