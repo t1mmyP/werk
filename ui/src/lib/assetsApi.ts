@@ -75,8 +75,21 @@ export interface AssetInput {
   kind: string;
   description: string | null;
   members: string[];
+  /** Project file shown as the picture (null: automatic). */
   thumbnail: string | null;
+  /** A new custom picture (PNG/JPEG data URL); replaces `thumbnail`. */
+  thumbnailImage?: string | null;
 }
+
+/** The picture an asset gets from its files. */
+export interface AutoThumbnail {
+  url: string;
+  /** Repo-relative file it was taken from. */
+  source: string | null;
+}
+
+/** Custom pictures live here (managed by werk., removed with the asset). */
+export const CUSTOM_THUMBNAIL_DIR = ".werk/assets/thumbnails/";
 
 export interface AssetSyncReport {
   remote: boolean;
@@ -157,6 +170,12 @@ export const assetsApi = {
   /** A picked file or folder as a repo-relative member entry (null: outside the project). */
   memberPath: (path: string) => call<string | null>("asset_member_path", { path }),
   thumbnail: (id: string) => call<string | null>("asset_thumbnail", { id }),
+  /** The picture found in the files `members` cover (Unreal thumbnail, Unity main texture, image). */
+  autoThumbnail: (members: string[]) => call<AutoThumbnail | null>("asset_thumbnail_auto", { members }),
+  /** An image file from disk (any path) as a PNG data URL for cropping. */
+  imageFile: (path: string) => invoke<string>("asset_image_file", { path }),
+  /** The image on the clipboard as a PNG data URL. */
+  clipboardImage: () => invoke<string | null>("asset_clipboard_image"),
   dependencies: (id: string) => call<Dependencies>("asset_dependencies", { id }),
   /** One folder of the working copy ("" = project root). */
   browseDir: (dir: string) => call<BrowseEntry[]>("asset_browse_dir", { dir }),

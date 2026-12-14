@@ -11,8 +11,12 @@ serde_json.workspace = true
 werk-uasset.workspace = true
 werk-unity.workspace = true
 thiserror.workspace = true
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp", "tiff", "gif", "webp"] }
 werk-git.workspace = true
 werk-project.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }

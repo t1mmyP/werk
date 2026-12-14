@@ -29,6 +29,8 @@
   let search = $state("");
   let selected = $state<string | null>(null);
   let thumbs = $state<Record<string, string | null>>({});
+  /** What each thumbnail was loaded for (see load). */
+  const thumbKeys = new Map<string, string>();
   let syncing = $state(false);
   let message = $state<{ text: string; tone: "ok" | "warn" } | null>(null);
   let creating = $state(false);
@@ -85,6 +87,7 @@
       list = null;
       selected = null;
       thumbs = {};
+      thumbKeys.clear();
       loadPublisherContext();
       page = ALL;
       loading = true;
@@ -99,7 +102,14 @@
       const l = await assetsApi.list();
       list = l;
       listError = null;
-      for (const a of l.assets) if (!(a.id in thumbs)) loadThumb(a.id);
+      // Again when the picture, the files or their state changed.
+      for (const a of l.assets) {
+        const key = JSON.stringify([a.thumbnail, a.members, a.latest?.commit, a.dirty]);
+        if (thumbKeys.get(a.id) !== key) {
+          thumbKeys.set(a.id, key);
+          loadThumb(a.id);
+        }
+      }
     } catch (e) {
       listError = errorText(e);
     } finally {
@@ -108,7 +118,7 @@
   }
 
   async function loadThumb(id: string) {
-    thumbs[id] = null;
+    if (!(id in thumbs)) thumbs[id] = null;
     thumbs[id] = await assetsApi.thumbnail(id).catch(() => null);
   }
 

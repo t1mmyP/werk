@@ -5,6 +5,8 @@
   import Icon from "../Icon.svelte";
   import AssetFilePicker from "./AssetFilePicker.svelte";
   import FileThumb from "./FileThumb.svelte";
+  import ImageCropper from "./ImageCropper.svelte";
+  import ThumbnailField from "./ThumbnailField.svelte";
 
   // Create a new asset or edit one: name, kind, description and which files
   // belong to it. Files are chosen in the project explorer (AssetFilePicker);
@@ -31,7 +33,11 @@
   let kind = $state(start?.kind ?? defaultKind ?? "character");
   let description = $state(start?.description ?? "");
   let members = $state((start?.members ?? []).join("\n"));
-  let thumbnail = $state(start?.thumbnail ?? "");
+  let thumbnail = $state<string | null>(start?.thumbnail ?? null);
+  /** A new custom picture (cropped, data URL). */
+  let thumbnailImage = $state<string | null>(null);
+  /** The image being cropped. */
+  let cropping = $state<string | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
   let preview = $state<MemberPreview | null>(null);
@@ -81,7 +87,8 @@
       kind,
       description: description.trim() || null,
       members: memberList,
-      thumbnail: thumbnail.trim() || null,
+      thumbnail: thumbnail?.trim() || null,
+      thumbnailImage,
     };
     try {
       onSaved(start ? await assetsApi.update(start.id, input) : await assetsApi.create(input));
@@ -101,7 +108,7 @@
   {busy}
   width={600}
   onSubmit={save}
-  onClose={() => (picking ? (picking = false) : onClose())}
+  onClose={() => (cropping ? (cropping = null) : picking ? (picking = false) : onClose())}
 >
   <div class="row">
     <label class="field grow">
@@ -187,13 +194,21 @@
     {/if}
   </div>
 
-  <label class="field">
-    <span>Picture</span>
-    <input bind:value={thumbnail} placeholder="Automatic (Unreal thumbnail or first image)" spellcheck="false" />
-  </label>
+  <ThumbnailField bind:path={thumbnail} bind:image={thumbnailImage} members={memberList} onCrop={(src) => (cropping = src)} />
 
   {#if error}<p class="err">{error}</p>{/if}
 </Dialog>
+
+{#if cropping}
+  <ImageCropper
+    src={cropping}
+    onClose={() => (cropping = null)}
+    onDone={(url) => {
+      thumbnailImage = url;
+      cropping = null;
+    }}
+  />
+{/if}
 
 {#if picking}
   <AssetFilePicker

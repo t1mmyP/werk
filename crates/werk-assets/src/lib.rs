@@ -14,6 +14,7 @@
 //! so it survives restarting the app.
 
 mod deps;
+pub mod thumbs;
 
 pub use deps::{dependencies, DepKind, DepLink, DepNode, Dependencies};
 
@@ -108,8 +109,14 @@ pub struct AssetInput {
     #[serde(default)]
     pub description: Option<String>,
     pub members: Vec<String>,
+    /// Repo-relative image or Unreal package shown as the asset's picture;
+    /// none: found in the asset's files (see [`thumbs`]).
     #[serde(default)]
     pub thumbnail: Option<String>,
+    /// A new custom picture (PNG or JPEG, as a `data:` URL). It is stored as
+    /// `.werk/assets/thumbnails/<id>-<time>.<ext>` and replaces `thumbnail`.
+    #[serde(default)]
+    pub thumbnail_image: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -317,12 +324,30 @@ fn apply_input(m: &mut AssetManifest, input: AssetInput) -> Result<()> {
     m.description = input.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
     m.members = check_members(&input.members)?;
     m.thumbnail = input.thumbnail.map(|t| manifest::normalize_member(&t)).filter(|t| !t.is_empty());
+    if m.thumbnail.as_deref().is_some_and(|t| t.split('/').any(|s| s == "..") || t.contains(':')) {
+        return other("the picture must be a file in the project");
+    }
     Ok(())
+}
+
+/// Writes a new custom picture (see [`AssetInput::thumbnail_image`]) for
+/// `m` and points its manifest there; returns its path.
+fn write_custom_picture(root: &std::path::Path, m: &mut AssetManifest, image: (&str, Vec<u8>)) -> Result<String> {
+    let (ext, bytes) = image;
+    let path = thumbs::custom_path(&m.id, ext);
+    let full = root.join(&path);
+    if let Some(dir) = full.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&full, bytes)?;
+    m.thumbnail = Some(path.clone());
+    Ok(path)
 }
 
 /// Creates an asset and commits its manifest.
 pub fn create(repo: &Repo, input: AssetInput) -> Result<AssetSummary> {
     let root = root(repo);
+    let image = input.thumbnail_image.as_deref().map(thumbs::decode_upload).transpose()?;
     let mut m = AssetManifest {
         id: manifest::new_id(),
         name: String::new(),
@@ -338,8 +363,12 @@ pub fn create(repo: &Repo, input: AssetInput) -> Result<AssetSummary> {
         return other(format!("there already is an asset called \"{}\"", m.name));
     }
     let path = manifest::path_for(&root, &m.name, None)?;
+    let mut paths = vec![path.clone()];
+    if let Some(image) = image {
+        paths.push(write_custom_picture(&root, &mut m, image)?);
+    }
     manifest::write(&root, &path, &m)?;
-    repo.commit_paths(&[path], &format!("Add asset {}", m.name))?;
+    repo.commit_paths(&paths, &format!("Add asset {}", m.name))?;
     let id = m.id.clone();
     detail(repo, &id).map(|d| d.asset)
 }
@@ -351,21 +380,45 @@ pub fn update(repo: &Repo, id: &str, input: AssetInput) -> Result<AssetSummary> 
     let entry = find(repo, id)?;
     let old_name = entry.manifest.name.clone();
     let mut m = entry.manifest.clone();
+    let image = input.thumbnail_image.as_deref().map(thumbs::decode_upload).transpose()?;
     apply_input(&mut m, input)?;
+    if image.is_some() {
+        m.thumbnail = entry.manifest.thumbnail.clone().filter(|t| thumbs::is_custom(t));
+    }
     let (entries, _) = manifest::list(&root)?;
     if entries.iter().any(|e| e.manifest.id != id && e.manifest.name.eq_ignore_ascii_case(&m.name)) {
         return other(format!("there already is an asset called \"{}\"", m.name));
     }
-    if m == entry.manifest {
+    if m == entry.manifest && image.is_none() {
         return detail(repo, id).map(|d| d.asset);
+    }
+    let mut pictures = Vec::new();
+    if let Some(image) = image {
+        pictures.push(write_custom_picture(&root, &mut m, image)?);
+    }
+    // A custom picture that is no longer used goes away.
+    if let Some(old) = entry.manifest.thumbnail.as_deref().filter(|t| thumbs::is_custom(t)) {
+        if m.thumbnail.as_deref() != Some(old) {
+            match std::fs::remove_file(root.join(old)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => pictures.push(old.to_string()),
+            }
+        }
     }
     let path = manifest::path_for(&root, &m.name, Some(&entry.path))?;
     manifest::write(&root, &path, &m)?;
     if path != entry.path {
         std::fs::remove_file(root.join(&entry.path))?;
     }
+    let only_picture = {
+        let mut before = entry.manifest.clone();
+        before.thumbnail = m.thumbnail.clone();
+        before == m
+    };
     let message = if old_name != m.name {
         format!("Rename asset {old_name} to {}", m.name)
+    } else if only_picture {
+        format!("Change the picture of asset {}", m.name)
     } else {
         format!("Update asset {}", m.name)
     };
@@ -373,6 +426,8 @@ pub fn update(repo: &Repo, id: &str, input: AssetInput) -> Result<AssetSummary> 
     if path != entry.path {
         paths.push(path);
     }
+    paths.extend(pictures);
+    paths.dedup();
     repo.commit_paths(&paths, &message)?;
     detail(repo, id).map(|d| d.asset)
 }
@@ -384,7 +439,13 @@ pub fn delete(repo: &Repo, id: &str) -> Result<()> {
         return other("finish the running test of this asset first");
     }
     std::fs::remove_file(root(repo).join(&entry.path))?;
-    repo.commit_paths(&[entry.path], &format!("Remove asset {}", entry.manifest.name))?;
+    let mut paths = vec![entry.path.clone()];
+    if let Some(picture) = entry.manifest.thumbnail.as_deref().filter(|t| thumbs::is_custom(t)) {
+        if std::fs::remove_file(root(repo).join(picture)).is_ok() {
+            paths.push(picture.to_string());
+        }
+    }
+    repo.commit_paths(&paths, &format!("Remove asset {}", entry.manifest.name))?;
     Ok(())
 }
 

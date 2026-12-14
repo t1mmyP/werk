@@ -216,24 +216,56 @@ fn picture(repo: &Repo, path: &str) -> Option<String> {
     None
 }
 
-/// The asset's picture as a data URL: the manifest's `thumbnail`, else the
-/// first Unreal package with an editor thumbnail, else the first image.
+/// The asset's picture as a data URL: its custom picture or the file the
+/// manifest names, else one found in its files (see `werk_assets::thumbs`).
 #[tauri::command]
 pub async fn asset_thumbnail(state: State<'_, AppState>, repo: Option<String>, id: String) -> CmdResult<Option<String>> {
+    with_assets(state, repo, move |repo| Ok(werk_assets::thumbs::asset_picture(repo, &id)?.map(|p| p.data_url()))).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoThumbnail {
+    url: String,
+    /// The repo-relative file it was taken from.
+    source: Option<String>,
+}
+
+/// The picture the asset gets without a custom one, for the files `members` cover.
+#[tauri::command]
+pub async fn asset_thumbnail_auto(
+    state: State<'_, AppState>,
+    repo: Option<String>,
+    members: Vec<String>,
+) -> CmdResult<Option<AutoThumbnail>> {
     with_assets(state, repo, move |repo| {
-        let manifest = werk_assets::manifest_of(repo, &id)?;
-        if let Some(t) = manifest.thumbnail.as_deref().and_then(|p| picture(repo, p)) {
-            return Ok(Some(t));
-        }
-        let files = werk_assets::member_files(repo, &id)?;
-        let packages = files.iter().filter(|p| matches!(ext(p).as_str(), "uasset" | "umap")).take(25);
-        if let Some(t) = packages.filter_map(|p| picture(repo, p)).next() {
-            return Ok(Some(t));
-        }
-        let images = files.iter().filter(|p| IMAGE_EXTS.contains(&ext(p).as_str())).take(5);
-        Ok(images.filter_map(|p| picture(repo, p)).next())
+        Ok(werk_assets::thumbs::auto_picture(repo, &members)?.map(|p| AutoThumbnail { url: p.data_url(), source: p.source }))
     })
     .await
+}
+
+/// An image file from anywhere on disk (PNG, JPEG, TGA, PSD, …, or an Unreal
+/// package's thumbnail) as a PNG data URL for the crop editor.
+#[tauri::command]
+pub async fn asset_image_file(path: String) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        werk_assets::thumbs::editable_image(std::path::Path::new(&path)).map(|p| p.data_url()).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The image on the clipboard as a PNG data URL, if there is one.
+#[tauri::command]
+pub async fn asset_clipboard_image(app: AppHandle) -> CmdResult<Option<String>> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let Ok(image) = app.clipboard().read_image() else { return Ok(None) };
+    let (width, height, rgba) = (image.width(), image.height(), image.rgba().to_vec());
+    tauri::async_runtime::spawn_blocking(move || {
+        werk_assets::thumbs::editable_rgba(width, height, rgba).map(|p| Some(p.data_url())).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[derive(serde::Serialize)]

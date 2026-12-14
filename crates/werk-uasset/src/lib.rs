@@ -265,6 +265,14 @@ pub fn references(data: &[u8]) -> Result<PackageReferences> {
     Ok(PackageReferences { hard, soft })
 }
 
+/// The editor thumbnails of a package, read from the header only (the
+/// thumbnail table lies before the export data, so the first megabytes of a
+/// big package are enough).
+pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
+    let summary = Summary::read(data)?;
+    thumbnail::read(data, summary.thumbnail_offset)
+}
+
 /// Debugging aid: names, and every export with its class and raw serialized bytes.
 #[doc(hidden)]
 pub fn debug_exports(data: &[u8]) -> Result<(Vec<String>, Vec<(String, String, Vec<u8>)>)> {

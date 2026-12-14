@@ -98,10 +98,10 @@ pub struct Dependencies {
 
 // ---- reading packages -------------------------------------------------------
 
-type Cache<T> = Mutex<HashMap<PathBuf, (u64, SystemTime, Arc<T>)>>;
+pub(crate) type Cache<T> = Mutex<HashMap<PathBuf, (u64, SystemTime, Arc<T>)>>;
 
 /// `read(full, len)` once per file content, judged by size and modification time.
-fn cached<T>(
+pub(crate) fn cached<T>(
     cache: &Cache<T>,
     full: &Path,
     read: impl FnOnce(&Path, u64) -> std::result::Result<T, String>,
@@ -118,14 +118,14 @@ fn cached<T>(
     Ok(value)
 }
 
-const LFS_POINTER: &[u8] = b"version https://git-lfs";
+pub(crate) const LFS_POINTER: &[u8] = b"version https://git-lfs";
 
-fn is_package(path: &str) -> bool {
+pub(crate) fn is_package(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
     p.ends_with(".uasset") || p.ends_with(".umap")
 }
 
-fn read_refs(full: &Path) -> std::result::Result<Arc<PackageReferences>, String> {
+pub(crate) fn read_refs(full: &Path) -> std::result::Result<Arc<PackageReferences>, String> {
     static CACHE: OnceLock<Cache<PackageReferences>> = OnceLock::new();
     cached(CACHE.get_or_init(Default::default), full, |full, len| {
         let mut head = Vec::new();
@@ -147,7 +147,7 @@ fn read_refs(full: &Path) -> std::result::Result<Arc<PackageReferences>, String>
 }
 
 /// The GUIDs a Unity text asset or `.meta` file names.
-fn read_unity_refs(full: &Path) -> std::result::Result<Arc<Vec<Reference>>, String> {
+pub(crate) fn read_unity_refs(full: &Path) -> std::result::Result<Arc<Vec<Reference>>, String> {
     static CACHE: OnceLock<Cache<Vec<Reference>>> = OnceLock::new();
     cached(CACHE.get_or_init(Default::default), full, |full, _| {
         let bytes = std::fs::read(full).map_err(|e| e.to_string())?;
@@ -167,12 +167,12 @@ const UNITY_BUILTIN: &str = "Unity built-in resources";
 // ---- package names to files -------------------------------------------------
 
 /// Where package names live: `/Game/` → `Hero/Content/`, `/MyPlugin/` → `Hero/Plugins/MyPlugin/Content/`.
-struct Mounts(Vec<(String, String)>);
+pub(crate) struct Mounts(Vec<(String, String)>);
 
 const SKIP_DIRS: &[&str] = &["Intermediate", "Saved", "Binaries", "DerivedDataCache", "node_modules", "Library", "Temp"];
 
 impl Mounts {
-    fn find(root: &Path) -> Mounts {
+    pub(crate) fn find(root: &Path) -> Mounts {
         let mut out = Vec::new();
         let mut projects = Vec::new();
         find_files(root, "", "uproject", 3, &mut projects);
@@ -197,7 +197,7 @@ impl Mounts {
 
     /// The file a package name stands for; `Err(true)` when it points into the
     /// project but the file is missing, `Err(false)` when it lies outside.
-    fn resolve(&self, root: &Path, package: &str) -> std::result::Result<String, bool> {
+    pub(crate) fn resolve(&self, root: &Path, package: &str) -> std::result::Result<String, bool> {
         let mut mounted = false;
         for (mount, dir) in &self.0 {
             let Some(rest) = package.strip_prefix(mount.as_str()) else { continue };

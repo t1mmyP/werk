@@ -24,6 +24,7 @@ fn input(name: &str, members: &[&str]) -> AssetInput {
         description: None,
         members: members.iter().map(|s| s.to_string()).collect(),
         thumbnail: None,
+        thumbnail_image: None,
     }
 }
 
