@@ -1,7 +1,7 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
-  import { api, errorText, type Account, type AppSettings, type EditorInfo, type Environment } from "../lib/api";
+  import { api, errorText, type Account, type AppSettings, type EditorInfo, type Environment, type TerminalInfo } from "../lib/api";
   import EditorPicker from "../lib/EditorPicker.svelte";
   import { announceSettingsChanged, onSettingsChanged, settingsApi, showFirstBoot, type Defaults, type TerminalKind } from "../lib/settingsApi";
 
@@ -10,6 +10,8 @@
   let app = $state<AppSettings>({ githubClientId: null });
   let env = $state<Environment | null>(null);
   let editors = $state<EditorInfo[] | null>(null);
+  /** Installed terminal apps (macOS); Terminal.app is the "system" entry. */
+  let terminals = $state<TerminalInfo[]>([]);
   let message = $state<{ ok: boolean; text: string } | null>(null);
   let busy = $state(false);
 
@@ -32,6 +34,24 @@
         { kind: "system", label: isMac ? "Terminal" : "System terminal" },
         { kind: "custom", label: "Custom command…" },
       ];
+  // The select's value: a kind, or "app:<id>" for an installed terminal app.
+  const terminalChoice = $derived(
+    defaults ? (defaults.terminal.kind === "app" ? `app:${defaults.terminal.app ?? ""}` : defaults.terminal.kind) : "system",
+  );
+  const missingTerminal = $derived(
+    defaults?.terminal.kind === "app" && !terminals.some((t) => t.id === defaults?.terminal.app)
+      ? (defaults.terminal.app ?? "")
+      : null,
+  );
+  function chooseTerminal(value: string) {
+    if (!defaults) return;
+    if (value.startsWith("app:")) {
+      defaults.terminal.kind = "app";
+      defaults.terminal.app = value.slice(4);
+    } else {
+      defaults.terminal.kind = value as TerminalKind;
+    }
+  }
   const customPlaceholder = isWindows
     ? 'e.g. wt -p "Ubuntu" -d {path}'
     : isMac
@@ -42,6 +62,7 @@
     load();
     api.environment().then((e) => (env = e));
     api.listEditors().then((e) => (editors = e), () => (editors = []));
+    api.listTerminals().then((t) => (terminals = t.filter((x) => x.id !== "terminal")), () => (terminals = []));
     // "Don't ask again" ticked in the main window while this pane is open.
     const onStorage = (e: StorageEvent) => {
       if (e.key === SKIP_DISCARD_CONFIRM_KEY) askDiscard = e.newValue !== "1";
@@ -127,10 +148,17 @@
         <h3>Terminal</h3>
         <p class="hint dim">Ctrl+Alt+T opens this terminal in the open project's folder.</p>
         <label class="field">Open with
-          <select bind:value={defaults.terminal.kind}>
-            {#each terminalOptions as o (o.kind)}
+          <select value={terminalChoice} onchange={(e) => chooseTerminal(e.currentTarget.value)}>
+            {#each terminalOptions.filter((o) => o.kind !== "custom") as o (o.kind)}
               <option value={o.kind}>{o.label}</option>
             {/each}
+            {#each terminals as t (t.id)}
+              <option value={`app:${t.id}`} title={t.path}>{t.name}</option>
+            {/each}
+            {#if missingTerminal !== null}
+              <option value={`app:${missingTerminal}`}>{missingTerminal} (not installed)</option>
+            {/if}
+            <option value="custom">Custom command…</option>
           </select>
         </label>
         {#if defaults.terminal.kind === "custom"}

@@ -146,6 +146,8 @@ pub enum TerminalKind {
     GitBash,
     /// The default WSL distribution (Windows).
     Wsl,
+    /// An installed terminal app picked from the detected ones (macOS), see `app`.
+    App,
     /// `command`, run in the project folder.
     Custom,
 }
@@ -158,6 +160,9 @@ pub struct TerminalSetting {
     /// For `Custom`: command line; `{path}` is replaced by the quoted project folder.
     #[serde(default)]
     pub command: String,
+    /// For `App`: id of the terminal app ("ghostty", "iterm", …).
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 fn default_branch() -> String {
