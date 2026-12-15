@@ -69,7 +69,7 @@ pub fn with_icons(mut editors: Vec<EditorInfo>) -> Vec<EditorInfo> {
 
 /// Runs `cmd` and returns its stdout, or `None` if it fails or is still running
 /// after `limit` (it is killed then). Detection must never hang the UI.
-fn output_within(cmd: &mut Command, limit: Duration) -> Option<Vec<u8>> {
+pub(crate) fn output_within(cmd: &mut Command, limit: Duration) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     // Read on a thread so a full pipe cannot block the child while we wait.

@@ -545,6 +545,13 @@ export interface ProjectSettings {
   systemDefaults?: boolean;
 }
 
+/** A terminal app installed on this machine (macOS; none elsewhere). */
+export interface TerminalInfo {
+  id: string;
+  name: string;
+  path: string;
+}
+
 /** A code / text editor installed on this machine. */
 export interface EditorInfo {
   id: string;
@@ -703,6 +710,7 @@ export const api = {
   /** Editor "Open in text editor" uses for the open project (null = none installed). */
   projectEditor: () => invoke<EditorInfo | null>("project_editor"),
   listEditors: () => invoke<EditorInfo[]>("list_editors"),
+  listTerminals: () => invoke<TerminalInfo[]>("list_terminals"),
   /** Editor id → icon data URL; cached per window (see `editorIcons`). */
   editorIcons: () => invoke<Record<string, string>>("editor_icons"),
   status: () => invoke<StatusEntry[]>("status"),

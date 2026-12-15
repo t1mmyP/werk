@@ -247,6 +247,12 @@ async fn show_project_terminal(state: State<'_, AppState>) -> CmdResult<()> {
     .map_err(err)?
 }
 
+/// Terminal apps installed on this machine (Settings > General > Terminal, macOS).
+#[tauri::command]
+async fn list_terminals() -> CmdResult<Vec<terminal::TerminalInfo>> {
+    blocking(|| Ok(terminal::detect())).await
+}
+
 /// Editors installed on this machine (Settings > General, Project settings).
 #[tauri::command]
 async fn list_editors() -> CmdResult<Vec<editor::EditorInfo>> {
@@ -921,6 +927,7 @@ pub fn run() {
             show_project_editor,
             project_editor,
             list_editors,
+            list_terminals,
             editor_icons,
             status,
             branches,

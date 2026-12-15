@@ -58,12 +58,14 @@ export interface Defaults {
   editor: string | null;
 }
 
-export type TerminalKind = "system" | "powerShell" | "cmd" | "gitBash" | "wsl" | "custom";
+export type TerminalKind = "system" | "powerShell" | "cmd" | "gitBash" | "wsl" | "app" | "custom";
 
 export interface TerminalSetting {
   kind: TerminalKind;
   /** For "custom": command line, `{path}` becomes the quoted project folder. */
   command: string;
+  /** For "app": id of the terminal app ("ghostty", "iterm", …). */
+  app?: string | null;
 }
 
 export interface Namespace {
