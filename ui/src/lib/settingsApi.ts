@@ -58,7 +58,25 @@ export interface Defaults {
   editor: string | null;
 }
 
-export type TerminalKind = "system" | "powerShell" | "cmd" | "gitBash" | "wsl" | "custom";
+export type TerminalKind =
+  | "system"
+  | "powerShell"
+  | "cmd"
+  | "gitBash"
+  | "wsl"
+  | "iterm"
+  | "ghostty"
+  | "kitty"
+  | "alacritty"
+  | "wezTerm"
+  | "warp"
+  | "custom";
+
+/** One terminal the picker offers, detected by the backend (macOS). */
+export interface TerminalOption {
+  kind: TerminalKind;
+  label: string;
+}
 
 export interface TerminalSetting {
   kind: TerminalKind;

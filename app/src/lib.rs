@@ -253,6 +253,12 @@ async fn list_editors() -> CmdResult<Vec<editor::EditorInfo>> {
     blocking(|| Ok(editor::detect())).await
 }
 
+/// Terminals the Settings > General picker can offer; installed emulators on macOS.
+#[tauri::command]
+async fn list_terminal_options() -> CmdResult<Vec<terminal::TerminalOption>> {
+    blocking(|| Ok(terminal::options())).await
+}
+
 /// Icons of the installed editors (editor id → PNG data URL). Separate from
 /// [`list_editors`] because reading them is slower; the UI shows names first.
 #[tauri::command]
@@ -922,6 +928,7 @@ pub fn run() {
             project_editor,
             list_editors,
             editor_icons,
+            list_terminal_options,
             status,
             branches,
             log,

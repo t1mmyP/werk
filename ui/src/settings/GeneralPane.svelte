@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { api, errorText, type Account, type AppSettings, type EditorInfo, type Environment } from "../lib/api";
   import EditorPicker from "../lib/EditorPicker.svelte";
-  import { announceSettingsChanged, onSettingsChanged, settingsApi, showFirstBoot, type Defaults, type TerminalKind } from "../lib/settingsApi";
+  import { announceSettingsChanged, onSettingsChanged, settingsApi, showFirstBoot, type Defaults, type TerminalKind, type TerminalOption } from "../lib/settingsApi";
 
   let defaults = $state<Defaults | null>(null);
   let accounts = $state<Account[]>([]);
@@ -19,7 +19,7 @@
 
   const isWindows = navigator.userAgent.includes("Windows");
   const isMac = navigator.userAgent.includes("Mac");
-  const terminalOptions: { kind: TerminalKind; label: string }[] = isWindows
+  const staticTerminalOptions: { kind: TerminalKind; label: string }[] = isWindows
     ? [
         { kind: "system", label: "Windows Terminal (default profile)" },
         { kind: "powerShell", label: "PowerShell" },
@@ -32,6 +32,15 @@
         { kind: "system", label: isMac ? "Terminal" : "System terminal" },
         { kind: "custom", label: "Custom command…" },
       ];
+  // On macOS the backend detects the installed emulators (Ghostty, kitty, iTerm, …).
+  let detectedTerminals = $state<TerminalOption[] | null>(null);
+
+  function terminalOptions(): { kind: TerminalKind; label: string }[] {
+    if (isMac && detectedTerminals?.length) {
+      return [...detectedTerminals, { kind: "custom", label: "Custom command…" }];
+    }
+    return staticTerminalOptions;
+  }
   const customPlaceholder = isWindows
     ? 'e.g. wt -p "Ubuntu" -d {path}'
     : isMac
@@ -42,6 +51,7 @@
     load();
     api.environment().then((e) => (env = e));
     api.listEditors().then((e) => (editors = e), () => (editors = []));
+    api.listTerminalOptions().then((o) => (detectedTerminals = o), () => (detectedTerminals = null));
     // "Don't ask again" ticked in the main window while this pane is open.
     const onStorage = (e: StorageEvent) => {
       if (e.key === SKIP_DISCARD_CONFIRM_KEY) askDiscard = e.newValue !== "1";
@@ -128,7 +138,7 @@
         <p class="hint dim">Ctrl+Alt+T opens this terminal in the open project's folder.</p>
         <label class="field">Open with
           <select bind:value={defaults.terminal.kind}>
-            {#each terminalOptions as o (o.kind)}
+            {#each terminalOptions() as o (o.kind)}
               <option value={o.kind}>{o.label}</option>
             {/each}
           </select>

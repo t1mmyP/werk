@@ -146,6 +146,18 @@ pub enum TerminalKind {
     GitBash,
     /// The default WSL distribution (Windows).
     Wsl,
+    /// iTerm 2 (macOS).
+    Iterm,
+    /// Ghostty (macOS).
+    Ghostty,
+    /// kitty (macOS).
+    Kitty,
+    /// Alacritty (macOS).
+    Alacritty,
+    /// WezTerm (macOS).
+    WezTerm,
+    /// Warp (macOS).
+    Warp,
     /// `command`, run in the project folder.
     Custom,
 }

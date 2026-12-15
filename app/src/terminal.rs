@@ -3,7 +3,21 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde::Serialize;
 use werk_settings::{TerminalKind, TerminalSetting};
+
+/// A terminal the Settings > General picker can offer on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalOption {
+    pub kind: TerminalKind,
+    pub label: String,
+}
+
+/// Installed terminals for the picker; empty where the list is fixed (see the UI).
+pub fn options() -> Vec<TerminalOption> {
+    platform::options()
+}
 
 /// Starts the configured terminal with `dir` as its working directory.
 pub fn open(setting: &TerminalSetting, dir: &Path) -> Result<(), String> {
@@ -51,6 +65,11 @@ mod platform {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+    /// The picker on Windows is a fixed list (the UI builds it).
+    pub fn options() -> Vec<TerminalOption> {
+        Vec::new()
+    }
 
     pub fn open(kind: TerminalKind, dir: &Path) -> Result<(), String> {
         // Program plus arguments to run; None = the terminal's own default.
@@ -107,8 +126,85 @@ mod platform {
 mod platform {
     use super::*;
 
-    pub fn open(_kind: TerminalKind, dir: &Path) -> Result<(), String> {
-        Command::new("open").args(["-a", "Terminal"]).arg(dir).spawn().map_err(|e| e.to_string())?;
+    /// Terminal.app plus every installed emulator (Ghostty, kitty, iTerm, …).
+    pub fn options() -> Vec<TerminalOption> {
+        let mut out = vec![option(TerminalKind::System, "Terminal")];
+        for t in KNOWN {
+            if found(t).is_some() {
+                out.push(option(t.kind, t.label));
+            }
+        }
+        out
+    }
+
+    pub fn open(kind: TerminalKind, dir: &Path) -> Result<(), String> {
+        if kind == TerminalKind::System {
+            return open_folder("Terminal", dir);
+        }
+        let terminal = KNOWN.iter().find(|t| t.kind == kind).ok_or("Unknown terminal.")?;
+        // CLI binary on PATH or inside the .app bundle, started with a working-directory flag.
+        if let Some(exe) = found(terminal) {
+            let mut cmd = Command::new(exe);
+            match terminal.flag {
+                Some(flag) => cmd.arg(format!("{flag}={}", dir.display())),
+                None => cmd.current_dir(dir),
+            };
+            if cmd.spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        // Otherwise let macOS hand the folder to the app.
+        if let Some(bundle) = app(&terminal.apps) {
+            Command::new("open").arg("-a").arg(bundle).arg(dir).spawn().map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        Err(format!("{} is not installed. Install it or choose another terminal in Settings > General.", terminal.label))
+    }
+
+    /// (kind, label, .app names, CLI command, working-directory flag).
+    /// `flag` tells the CLI which folder to start in; `None` = set the process cwd instead.
+    struct TerminalDef {
+        kind: TerminalKind,
+        label: &'static str,
+        apps: &'static [&'static str],
+        command: &'static str,
+        flag: Option<&'static str>,
+    }
+
+    const KNOWN: &[TerminalDef] = &[
+        TerminalDef { kind: TerminalKind::Iterm, label: "iTerm", apps: &["iTerm", "iTerm 2"], command: "", flag: None },
+        TerminalDef { kind: TerminalKind::Ghostty, label: "Ghostty", apps: &["Ghostty"], command: "ghostty", flag: Some("--working-directory") },
+        TerminalDef { kind: TerminalKind::Kitty, label: "kitty", apps: &["kitty"], command: "kitty", flag: Some("--working-directory") },
+        TerminalDef { kind: TerminalKind::Alacritty, label: "Alacritty", apps: &["Alacritty"], command: "alacritty", flag: Some("--working-directory") },
+        TerminalDef { kind: TerminalKind::WezTerm, label: "WezTerm", apps: &["WezTerm", "wezterm"], command: "wezterm", flag: None },
+        TerminalDef { kind: TerminalKind::Warp, label: "Warp", apps: &["Warp"], command: "", flag: None },
+    ];
+
+    /// The terminal's executable: PATH command, else the one inside the .app bundle.
+    fn found(terminal: &TerminalDef) -> Option<PathBuf> {
+        if terminal.command.is_empty() {
+            return None;
+        }
+        which(terminal.command).or_else(|| {
+            app(&terminal.apps)
+                .map(|bundle| bundle.join("Contents/MacOS").join(terminal.command))
+                .filter(|p| p.is_file())
+        })
+    }
+
+    fn app(names: &[&str]) -> Option<PathBuf> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let roots: Vec<PathBuf> =
+            [Some(PathBuf::from("/Applications")), home.map(|h| h.join("Applications"))].into_iter().flatten().collect();
+        names.iter().find_map(|n| roots.iter().map(|r| r.join(format!("{n}.app"))).find(|p| p.is_dir()))
+    }
+
+    fn option(kind: TerminalKind, label: &str) -> TerminalOption {
+        TerminalOption { kind, label: label.to_string() }
+    }
+
+    fn open_folder(app_name: &str, dir: &Path) -> Result<(), String> {
+        Command::new("open").args(["-a", app_name]).arg(dir).spawn().map_err(|e| e.to_string())?;
         Ok(())
     }
 }
@@ -117,6 +213,11 @@ mod platform {
 mod platform {
     use super::*;
 
+    /// Desktops differ too much to detect reliably; the picker offers system + custom.
+    pub fn options() -> Vec<TerminalOption> {
+        Vec::new()
+    }
+
     pub fn open(_kind: TerminalKind, dir: &Path) -> Result<(), String> {
         for program in ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"] {
             if Command::new(program).current_dir(dir).spawn().is_ok() {
@@ -124,5 +225,18 @@ mod platform {
             }
         }
         Err("No terminal program found. Set a command in Settings > General > Terminal.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "prints the terminals detected on this machine"]
+    fn print_detected() {
+        for o in options() {
+            println!("{} | {:?}", o.label, o.kind);
+        }
     }
 }

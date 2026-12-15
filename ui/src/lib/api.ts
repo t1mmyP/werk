@@ -1,6 +1,7 @@
 // Typed wrappers around the Tauri commands defined in app/src/lib.rs.
 // Types mirror crates/werk-git/src/types.rs (camelCase via serde).
 import { invoke } from "@tauri-apps/api/core";
+import type { TerminalOption } from "./settingsApi";
 
 export type ChangeKind =
   | "added"
@@ -703,6 +704,8 @@ export const api = {
   /** Editor "Open in text editor" uses for the open project (null = none installed). */
   projectEditor: () => invoke<EditorInfo | null>("project_editor"),
   listEditors: () => invoke<EditorInfo[]>("list_editors"),
+  /** Installed terminals for the Settings > General picker (macOS: Ghostty, kitty, …). */
+  listTerminalOptions: () => invoke<TerminalOption[]>("list_terminal_options"),
   /** Editor id → icon data URL; cached per window (see `editorIcons`). */
   editorIcons: () => invoke<Record<string, string>>("editor_icons"),
   status: () => invoke<StatusEntry[]>("status"),
