@@ -1030,6 +1030,11 @@
     align-items: center;
     gap: 5px;
     overflow: hidden;
+    /* Room for the .picked ring (2px box-shadow), which overflow would otherwise clip:
+       full row height above and below, 2px on the left. */
+    align-self: stretch;
+    padding-left: 2px;
+    margin-left: -2px;
   }
   .text {
     overflow: hidden;
