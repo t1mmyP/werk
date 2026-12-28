@@ -21,6 +21,7 @@
   import { externalLinks, renderMarkdown } from "./markdown";
   import ProviderIcon from "./ProviderIcon.svelte";
   import { createTracker, listTracker, noteTrackerChange, reconcile, tracker } from "./trackerStore.svelte";
+  import { discardDraft, draftsFor, getDraft, newDraftId, saveDraft } from "./draftStore.svelte";
 
   let {
     kind,
@@ -105,6 +106,26 @@
   let newHead = $state("");
   let newBase = $state("");
   let newDraft = $state(false);
+  /** The WIP draft the new-item form saves to as it is typed. */
+  let draftId = $state<string | null>(null);
+  /** Unfinished new items of this list, pinned on top. */
+  const wipDrafts = $derived(draftsFor(info.path, kind));
+
+  // Keep what is typed so switching tabs (which unmounts this view) loses nothing.
+  $effect(() => {
+    if (!creating || !draftId) return;
+    saveDraft(
+      {
+        id: draftId,
+        path: info.path,
+        kind,
+        title: newTitle,
+        body: newBody,
+        ...(isPull ? { head: newHead, base: newBase, draft: newDraft } : {}),
+      },
+      !newTitle.trim() && !newBody.trim(),
+    );
+  });
 
   const ready = $derived(ctx?.status === "ok");
 
@@ -330,6 +351,7 @@
     selected = null;
     detail = null;
     resetEditing();
+    draftId = newDraftId();
     newTitle = "";
     newBody = "";
     newDraft = false;
@@ -338,6 +360,29 @@
       const cur = currentBranch?.name ?? "";
       newHead = cur && cur !== newBase ? cur : "";
     }
+  }
+
+  /** Reopens an unfinished new item with what was typed. */
+  function openDraft(id: string) {
+    const d = getDraft(id);
+    if (!d) return;
+    creating = true;
+    selected = null;
+    detail = null;
+    resetEditing();
+    draftId = d.id;
+    newTitle = d.title;
+    newBody = d.body;
+    newHead = d.head ?? "";
+    newBase = d.base ?? "";
+    newDraft = d.draft ?? false;
+  }
+
+  /** Leaves the form; whatever was typed is thrown away. */
+  function cancelCreate() {
+    if (draftId) discardDraft(draftId);
+    draftId = null;
+    creating = false;
   }
 
   /**
@@ -356,6 +401,9 @@
     };
     actionError = null;
     creating = false;
+    const submittedDraft = draftId;
+    if (submittedDraft) discardDraft(submittedDraft);
+    draftId = null;
     if (filter === "closed") {
       filter = "open";
       loadList();
@@ -373,11 +421,18 @@
         creating = true;
         selected = null;
         detail = null;
+        draftId = submittedDraft ?? newDraftId();
         newTitle = draft.title;
         newBody = draft.body;
         newHead = draft.head ?? "";
         newBase = draft.base ?? "";
         newDraft = draft.draft;
+      } else {
+        // Keep it as WIP so it can be sent again later.
+        saveDraft(
+          { id: submittedDraft ?? newDraftId(), path, kind, title: draft.title, body: draft.body, ...(isPull ? { head: draft.head ?? "", base: draft.base ?? "", draft: draft.draft } : {}) },
+          false,
+        );
       }
       actionError = `Could not create the ${noun}: ${errorText(e)}`;
     }
@@ -489,6 +544,24 @@
       </label>
 
       <ul class="items">
+        {#each wipDrafts as d (d.id)}
+          <li class="wip">
+            <button class="row" class:active={creating && draftId === d.id} onclick={() => openDraft(d.id)} title="Unfinished {noun} – click to continue">
+              <span class="state-ico draft"><Icon name={isPull ? "pr" : "issue"} size={16} /></span>
+              <span class="row-main">
+                <span class="row-title">{d.title.trim() || "Untitled"}</span>
+                <span class="row-meta dim">
+                  <span class="wip-badge">WIP</span>
+                  · edited {relativeTime(d.updatedAt / 1000)}
+                  {#if isPull && d.head}<span class="mono branch-mini">{d.head} → {d.base}</span>{/if}
+                </span>
+              </span>
+            </button>
+            <button class="ghost tiny discard" title="Discard this draft" aria-label="Discard this draft" onclick={() => (draftId === d.id ? cancelCreate() : discardDraft(d.id))}>
+              <Icon name="x" size={12} />
+            </button>
+          </li>
+        {/each}
         {#each pending as p (p.id)}
           <li class="pending" aria-busy="true">
             <div class="row" aria-disabled="true" title="Creating on the host…">
@@ -524,7 +597,7 @@
             </button>
           </li>
         {:else}
-          {#if !pending.length}
+          {#if !pending.length && !wipDrafts.length}
             <li class="none dim">
               {#if listLoading}Loading…{:else if listError}<span class="err">{listError}</span>{:else}No {filter === "all" ? "" : filter + " "}{noun}s.{/if}
             </li>
@@ -578,7 +651,7 @@
               <label class="check"><input type="checkbox" bind:checked={newDraft} /> Draft</label>
             {/if}
             <span class="spacer"></span>
-            <button type="button" class="ghost" onclick={() => (creating = false)}>Cancel</button>
+            <button type="button" class="ghost" onclick={cancelCreate}>{newTitle.trim() || newBody.trim() ? "Discard" : "Cancel"}</button>
             <button type="submit" class="primary" disabled={!newTitle.trim() || (isPull && (!newHead.trim() || !newBase.trim()))}>
               Create {noun}
             </button>
@@ -995,6 +1068,34 @@
   }
   .row.active {
     background: var(--selection);
+  }
+
+  /* An unfinished new item kept from an earlier visit. */
+  .wip {
+    position: relative;
+  }
+  .wip .row {
+    padding-right: 34px;
+  }
+  .wip .discard {
+    position: absolute;
+    top: 7px;
+    right: 8px;
+    opacity: 0;
+  }
+  .wip:hover .discard,
+  .wip .discard:focus-visible {
+    opacity: 1;
+  }
+  .wip-badge {
+    display: inline-block;
+    padding: 0 6px;
+    border-radius: 9px;
+    font-size: 10.5px;
+    line-height: 16px;
+    font-weight: 600;
+    color: var(--modified);
+    border: 1px solid color-mix(in srgb, var(--modified) 55%, transparent);
   }
 
   /* An item on its way to the host: slides in, then shimmers until it exists. */

@@ -17,6 +17,7 @@
   import Icon from "./Icon.svelte";
   import { externalLinks, renderMarkdown } from "./markdown";
   import ProviderIcon from "./ProviderIcon.svelte";
+  import { discardDraft, draftsFor, getDraft, newDraftId, saveDraft } from "./draftStore.svelte";
 
   let {
     info,
@@ -51,6 +52,20 @@
   let fDraft = $state(false);
   let fPreview = $state(false);
   let localTags = $state<string[]>([]);
+  /** The WIP draft a new release's form saves to as it is typed. */
+  let draftId = $state<string | null>(null);
+  /** Unfinished new releases, pinned on top of the list. */
+  const wipDrafts = $derived(draftsFor(info.path, "release"));
+
+  // Keep what is typed so switching tabs (which unmounts this view) loses nothing.
+  $effect(() => {
+    if (form !== "new" || !draftId) return;
+    saveDraft(
+      { id: draftId, path: info.path, kind: "release", title: fName, body: fBody, tag: fTag, target: fTarget, prerelease: fPrerelease },
+      // The tag is filled in by itself, so only a title or notes make it worth keeping.
+      !fName.trim() && !fBody.trim(),
+    );
+  });
 
   $effect(() => {
     void info.path;
@@ -138,18 +153,48 @@
     selected = null;
     form = "new";
     fPreview = false;
-    await loadTags();
-    fTag = nextTag();
-    fTarget = ctx?.defaultBranch ?? remoteBranches.find((b) => b === "main" || b === "master") ?? "";
     fName = "";
     fBody = "";
     fPrerelease = false;
     fDraft = false;
+    const id = (draftId = newDraftId());
+    await loadTags();
+    // Another draft was opened meanwhile.
+    if (draftId !== id || form !== "new") return;
+    fTag = nextTag();
+    fTarget = ctx?.defaultBranch ?? remoteBranches.find((b) => b === "main" || b === "master") ?? "";
+  }
+
+  /** Reopens an unfinished new release with what was typed. */
+  function openDraft(id: string) {
+    const d = getDraft(id);
+    if (!d) return;
+    actionError = null;
+    selected = null;
+    form = "new";
+    fPreview = false;
+    draftId = d.id;
+    fTag = d.tag ?? "";
+    fTarget = d.target ?? "";
+    fName = d.title;
+    fBody = d.body;
+    fPrerelease = d.prerelease ?? false;
+    fDraft = false;
+    loadTags();
+  }
+
+  /** Leaves the form; a new release's text is thrown away. */
+  function cancelForm() {
+    if (form === "new" && draftId) discardDraft(draftId);
+    draftId = null;
+    form = null;
+    selected ??= releases[0]?.id ?? null;
   }
 
   function startEdit() {
     if (!release) return;
     actionError = null;
+    draftId = null;
     form = "edit";
     fPreview = false;
     fTag = release.tag;
@@ -178,6 +223,8 @@
     actionError = null;
     try {
       const r = form === "edit" && release ? await api.releaseUpdate(release.id, input(draft)) : await api.releaseCreate(input(draft));
+      if (form === "new" && draftId) discardDraft(draftId);
+      draftId = null;
       await loadList();
       selected = r.id;
       form = null;
@@ -324,6 +371,24 @@
         <button class="primary new" onclick={startNew}><Icon name="plus" size={14} /> New</button>
       </div>
       <ul class="items">
+        {#each wipDrafts as d (d.id)}
+          <li class="wip">
+            <button class="row" class:active={form === "new" && draftId === d.id} onclick={() => openDraft(d.id)} title="Unfinished release – click to continue">
+              <span class="ico"><Icon name="release" size={16} /></span>
+              <span class="row-main">
+                <span class="row-title">{d.title.trim() || d.tag?.trim() || "Untitled"}</span>
+                <span class="row-meta dim">
+                  <span class="badge wip-badge">WIP</span>
+                  {#if d.tag?.trim()}<span class="mono">{d.tag.trim()}</span>{/if}
+                  · edited {relativeTime(d.updatedAt / 1000)}
+                </span>
+              </span>
+            </button>
+            <button class="ghost tiny discard" title="Discard this draft" aria-label="Discard this draft" onclick={() => (form === "new" && draftId === d.id ? cancelForm() : discardDraft(d.id))}>
+              <Icon name="x" size={12} />
+            </button>
+          </li>
+        {/each}
         {#each shown as r (r.id)}
           <li>
             <button class="row" class:active={selected === r.id && form !== "new"} onclick={() => pick(r.id)}>
@@ -343,9 +408,11 @@
             </button>
           </li>
         {:else}
+          {#if !wipDrafts.length}
           <li class="none dim">
             {#if listLoading}Loading…{:else if listError}<span class="err">{listError}</span>{:else if search}No matching releases.{:else}No releases yet.{/if}
           </li>
+          {/if}
         {/each}
       </ul>
       {#if ctx.account}
@@ -405,7 +472,7 @@
               <label class="check"><input type="checkbox" bind:checked={fPrerelease} /> Pre-release</label>
             {/if}
             <span class="spacer"></span>
-            <button type="button" class="ghost" onclick={() => ((form = null), (selected ??= releases[0]?.id ?? null))}>Cancel</button>
+            <button type="button" class="ghost" onclick={cancelForm}>{form === "new" && (fName.trim() || fBody.trim()) ? "Discard" : "Cancel"}</button>
             {#if ctx.releaseDrafts && (form === "new" || fDraft)}
               <button type="button" disabled={!!working || !fTag.trim()} onclick={() => save(true)}>Save draft</button>
             {/if}
@@ -682,6 +749,27 @@
     font-weight: 600;
     border: 1px solid var(--border-hover);
     color: var(--text-dim);
+  }
+  .badge.wip-badge {
+    color: var(--modified);
+    border-color: color-mix(in srgb, var(--modified) 55%, transparent);
+  }
+  /* An unfinished new release kept from an earlier visit. */
+  .wip {
+    position: relative;
+  }
+  .wip .row {
+    padding-right: 34px;
+  }
+  .wip .discard {
+    position: absolute;
+    top: 7px;
+    right: 8px;
+    opacity: 0;
+  }
+  .wip:hover .discard,
+  .wip .discard:focus-visible {
+    opacity: 1;
   }
   .badge.latest {
     color: var(--added);
