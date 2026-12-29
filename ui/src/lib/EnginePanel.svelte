@@ -4,6 +4,7 @@
   import EngineIcon from "./EngineIcon.svelte";
   import Icon from "./Icon.svelte";
   import { onSettingsChanged, PROGRAM_INFO } from "./settingsApi";
+  import { isMac } from "./window";
 
   // Bottom of the sidebar: which program (and version) the project is made with,
   // whether it is installed here, and a button to open the project in it.
@@ -93,7 +94,7 @@
     </div>
 
     {#if status.state === "installed" || status.state === "unknown"}
-      <button class="primary open" disabled={launching} title="Open in {shortName}" onclick={() => launch(null)}>
+      <button class="primary open" disabled={launching} title="Open in {shortName} ({isMac ? "⌘L" : "Ctrl+L"})" onclick={() => launch(null)}>
         <Icon name="play" size={14} />
         {launching ? "Starting…" : "Launch project"}
       </button>

@@ -300,6 +300,10 @@
         // Ctrl+B (Cmd+B on macOS) shows or hides the sidebar.
         e.preventDefault();
         toggleSidebar();
+      } else if (e.code === "KeyL" && info && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey) {
+        // Ctrl+L (Cmd+L on macOS) opens the project in its engine, like "Launch project".
+        e.preventDefault();
+        api.launchProject(null).catch((err) => showError(errorText(err)));
       } else if (e.code === "KeyO" && !e.shiftKey && info && isCtrlAltChord(e)) {
         // Ctrl+Alt+O (Cmd+Alt+O on macOS) opens the project folder in Explorer / Finder.
         e.preventDefault();
